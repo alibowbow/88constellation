@@ -58,3 +58,5 @@ module.exports = () => {
     for (let i = 0; i < 6; i += 1) { const a = -2.02 + i * 0.25; const x = 270 + i * 2.6; const y = 208 + i * 1.5; const l = 74 + 7 * Math.sin(i / 5 * 3.14); const q = [x + l * Math.cos(a), y + l * Math.sin(a)]; g.line([[x, y], [x + l * 0.5 * Math.cos(a) + 2, y + l * 0.5 * Math.sin(a)], q], { w: 2.4, t: 1, d: 2 }); const f = frame([x, y], q); g.shape([f(l - 4, 0, 1), f(l + 7, 7), f(l + 19, 0), f(l + 7, -7)], { w: 2.8, f: 1.4 }); }
     return g;
 };
+module.exports.alt = '꽁지깃을 부채처럼 펼친 공작새';
+module.exports.notes = [[0, '공작새의 눈'], [1, '날개'], [9, '가슴'], [2, '꽁지가 시작되는 곳'], [3, '꽁지깃의 눈무늬'], [5, '꽁지깃의 눈무늬']];

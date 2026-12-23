@@ -5,9 +5,12 @@
  * 따라서 어떤 크기의 성도든 "가운데 기준 확대"만으로 별과 그림이 정확히 겹친다.
  *
  * 그림 데이터(figure-data.js)는 조각의 목록이며 적힌 순서대로 칠한다.
- *   k: 's' 닫힌 면(아래 그림을 가린다) | 'l' 선 | 'b' 깃가지(p 를 깃대로 삼아 n 쌍을 돋운다, r: [시작, 처음 길이, 끝 길이])
+ *   k: 's' 닫힌 면(아래 그림을 가린다) | 'l' 선
+ *      'b' 털·깃가지: p 를 따라 n 가닥  r: [시작, 처음 길이, 끝 길이]  s: 0 양쪽 1 오른쪽 -1 왼쪽  q: 눕는 각  j: 흐트러짐
+ *      'c' 비늘: 다각형 p 안을 채운다  z: 크기  a: 비늘이 향하는 각도
+ *      'u' 긴 몸통의 무늬: p 가 중심선, r 이 반지름  z: 간격  m: 0 비늘 1 배 띠 2 마름모  v: [왼쪽, 오른쪽] 범위
  *   p: [x, y, x, y, ...]  c: 꺾이는 점의 번호 목록(나머지는 매끄럽게 잇는다)
- *   w: 선 굵기  t: 색 0 금색 1 하늘색  d: 자세함 1 윤곽 2 세부 3 결  f: 면의 밝기
+ *   w: 선 굵기  t: 색 0 금색 1 하늘색  d: 자세함 1 윤곽 2 세부 3 결  f: 면의 밝기  e: 1 가장자리 빛 없이 고르게 2 푸른 빛만(윤곽이 없는 이음매)
  */
 (function () {
     'use strict';
@@ -34,7 +37,7 @@
             const t1 = step(p0, p1);
             const t2 = t1 + step(p1, p2);
             const t3 = t2 + step(p2, p3);
-            const count = Math.max(2, Math.min(24, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 7)));
+            const count = Math.max(3, Math.min(28, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 4.5)));
             for (let j = 0; j < count; j += 1) {
                 const t = t1 + (t2 - t1) * j / count;
                 const mix = (a, b, ta, tb) => [
@@ -94,22 +97,143 @@
         return hit;
     }
 
+    // 중심선과 반지름 → 몸통 위의 한 점을 찾는 함수. t 는 길이 비율, v 는 -1(왼쪽)~1(오른쪽).
+    function spine(p, radii) {
+        const line = trace({ k: 'l', p });
+        const lengths = [0];
+        for (let i = 1; i < line.length; i += 1) {
+            lengths.push(lengths[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+        }
+        const total = lengths[lengths.length - 1] || 1;
+        const stops = [];
+        let from = 0;
+        for (let i = 0; i < p.length; i += 2) {
+            let best = 1e9;
+            let index = from;
+            for (let j = from; j < line.length; j += 1) {
+                const d = Math.hypot(line[j][0] - p[i], line[j][1] - p[i + 1]);
+                if (d < best - 1e-6) { best = d; index = j; }
+                if (d > best + 60 && best < 1) break;
+            }
+            from = index;
+            stops.push(lengths[index] / total);
+        }
+        const radius = (t) => {
+            if (typeof radii === 'number') return radii;
+            let i = 0;
+            while (i < stops.length - 2 && t > stops[i + 1]) i += 1;
+            const u = smooth((t - stops[i]) / Math.max(1e-6, stops[i + 1] - stops[i]));
+            return radii[i] + (radii[Math.min(i + 1, radii.length - 1)] - radii[i]) * u;
+        };
+        const at = (t) => {
+            const want = clamp(t) * total;
+            let low = 0;
+            let high = lengths.length - 1;
+            while (high - low > 1) { const mid = (low + high) >> 1; if (lengths[mid] <= want) low = mid; else high = mid; }
+            const u = (want - lengths[low]) / Math.max(1e-6, lengths[high] - lengths[low]);
+            const a = line[Math.max(0, low - 1)];
+            const b = line[Math.min(line.length - 1, high + 1)];
+            const size = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+            const tx = (b[0] - a[0]) / size;
+            const ty = (b[1] - a[1]) / size;
+            return {
+                x: line[low][0] + (line[high][0] - line[low][0]) * u,
+                y: line[low][1] + (line[high][1] - line[low][1]) * u,
+                tx, ty, nx: -ty, ny: tx, r: radius(clamp(t))
+            };
+        };
+        const point = (t, v) => { const c = at(t); return [c.x + c.nx * v * c.r, c.y + c.ny * v * c.r]; };
+        return { at, point, length: total, line, stops };
+    }
+
     function barbs(part) {
-        const spine = trace(part);
+        const path = trace({ k: 'l', p: part.p, c: part.c });
         const [from, first, last] = part.r;
+        const lean = part.q === undefined ? 0.56 : part.q;
+        const wild = part.j || 0;
+        const random = seeded(part.n * 131 + Math.round(Math.abs(part.p[0]) * 7 + Math.abs(part.p[1])));
         const out = [];
         for (let i = 0; i < part.n; i += 1) {
-            const u = i / Math.max(1, part.n - 1);
-            const at = Math.min(spine.length - 2, Math.floor((from + (1 - from) * u) * (spine.length - 1)));
-            const [x, y] = spine[at];
-            const dx = spine[at + 1][0] - x;
-            const dy = spine[at + 1][1] - y;
+            const u = clamp((i + (wild ? (random() - 0.5) * wild : 0)) / Math.max(1, part.n - 1));
+            const at = Math.min(path.length - 2, Math.floor((from + (1 - from) * u) * (path.length - 1)));
+            const [x, y] = path[at];
+            const dx = path[at + 1][0] - x;
+            const dy = path[at + 1][1] - y;
             const size = Math.hypot(dx, dy) || 1;
-            const l = first + (last - first) * u;
-            [-1, 1].forEach((side) => {
-                const point = (a, b) => [x + (dx * a - dy * b * side) / size * l, y + (dy * a + dx * b * side) / size * l];
-                out.push([[x, y], point(0.45, 0.42), point(1.15, 0.72)]);
+            (part.s ? [part.s] : [-1, 1]).forEach((side) => {
+                const l = (first + (last - first) * u) * (1 - wild * 0.6 * random());
+                const angle = lean + wild * (random() - 0.5) * 0.7;
+                const point = (r, q) => {
+                    const a = Math.cos(q) * r;
+                    const b = Math.sin(q) * r * side;
+                    return [x + (dx * a - dy * b) / size * l, y + (dy * a + dx * b) / size * l];
+                };
+                out.push([[x, y], point(0.615, angle * 1.34), point(1.36, angle)]);
             });
+        }
+        return out;
+    }
+
+    // 비늘: 다각형 안을 엇갈린 반달 무늬로 채운다
+    function scaleRows(part, outline) {
+        const size = part.z;
+        const angle = (part.a || 0) * Math.PI / 180;
+        const ux = Math.cos(angle);
+        const uy = Math.sin(angle);
+        const us = outline.map((p) => p[0] * ux + p[1] * uy);
+        const vs = outline.map((p) => -p[0] * uy + p[1] * ux);
+        const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+        const back = (u, v) => [u * ux - v * uy, u * uy + v * ux];
+        const out = [];
+        for (let u = u0, row = 0; u < u1 + size; u += size * 0.78, row += 1) {
+            for (let v = v0 - size + (row % 2 ? size : 0); v < v1 + size; v += size * 2) {
+                const centre = back(u, v);
+                if (inside(centre[0], centre[1], outline) || inside(...back(u - size * 0.5, v), outline)) {
+                    out.push([back(u - size * 0.35, v - size), back(u + size * 0.95, v - size * 0.72), back(u + size * 0.95, v + size * 0.72), back(u - size * 0.35, v + size)]);
+                }
+            }
+        }
+        return out;
+    }
+
+    // 긴 몸통의 무늬: 비늘, 배의 띠, 마름모
+    function bodyRows(part) {
+        const body = spine(part.p, part.r);
+        const [v0, v1] = part.v || [-0.92, 0.92];
+        const out = [];
+        const count = Math.max(2, Math.round(body.length / part.z));
+        const dt = 1 / count;
+        if (part.m === 1) {
+            for (let i = 1; i < count; i += 1) {
+                const t = i * dt;
+                const middle = (v0 + v1) / 2;
+                const push = dt * 0.75;
+                out.push([body.point(t, v0), body.point(clamp(t + push), v0 + (middle - v0) * 0.6), body.point(clamp(t + push), v1 - (v1 - middle) * 0.6), body.point(t, v1)]);
+            }
+            return out;
+        }
+        if (part.m === 2) {
+            for (let i = 0; i < count; i += 1) {
+                [[v0, v1], [v1, v0]].forEach(([a, b]) => {
+                    const p = body.point(i * dt, a);
+                    const q = body.point(clamp((i + 1) * dt), b);
+                    out.push([p, [p[0] + (q[0] - p[0]) / 3, p[1] + (q[1] - p[1]) / 3], [p[0] + (q[0] - p[0]) / 1.5, p[1] + (q[1] - p[1]) / 1.5], q]);
+                });
+            }
+            return out;
+        }
+        for (let i = 0; i < count; i += 1) {
+            const t = i * dt;
+            const width = body.at(t).r * (v1 - v0);
+            const across = Math.max(1, Math.round(width / (part.z * 1.5)));
+            const cell = (v1 - v0) / across;
+            for (let j = i % 2 ? -0.5 : 0; j < across; j += 1) {
+                const a = Math.max(v0, v0 + j * cell);
+                const b = Math.min(v1, v0 + (j + 1) * cell);
+                if (b - a < cell * 0.3) continue;
+                const tip = clamp(t + dt * 1.25);
+                out.push([body.point(t, a), body.point(tip, a + (b - a) * 0.16), body.point(tip, b - (b - a) * 0.16), body.point(t, b)]);
+            }
         }
         return out;
     }
@@ -127,7 +251,13 @@
         const near = (p) => stars.reduce((best, s) => Math.min(best, Math.hypot(s[0] - p[0], s[1] - p[1])), 1e9);
         const random = seeded(figure.stars.length * 7919 + figure.parts.length);
         const parts = figure.parts.map((part) => {
-            if (part.k === 'b') return { part, barbs: barbs(part), distance: near([part.p[0], part.p[1]]) };
+            const distanceTo = near([part.p[0], part.p[1]]);
+            if (part.k === 'b') return { part, strands: barbs(part), distance: distanceTo };
+            if (part.k === 'u') return { part, strands: bodyRows(part), distance: distanceTo };
+            if (part.k === 'c') {
+                const outline = trace({ k: 's', p: part.p, c: part.c });
+                return { part, outline, strands: scaleRows(part, outline), distance: distanceTo };
+            }
             let line = trace(part);
             line.forEach((p) => grow(p[0], p[1]));
             if (part.k === 'l' && near(line[line.length - 1]) < near(line[0])) line = line.reverse();
@@ -173,6 +303,7 @@
             const y = map.y + p[1] * map.k;
             if (i) context.lineTo(x, y); else context.moveTo(x, y);
         });
+        context.closePath(); // 닫지 않으면 넓은 빛이 이음매에서 갈라진다
     }
 
     // 붓선: 양끝이 가늘고, 눕는 방향에 따라 굵기가 조금 달라진다.
@@ -227,7 +358,7 @@
         const fills = layer(1, width, height);
         ready.parts.forEach((item) => {
             const { part, line } = item;
-            if (part.k !== 's') return;
+            if (part.k !== 's' || (part.d || 1) > detail) return;
             const tone = TONES[part.t || 0];
             pathOf(fills, line, map);
             fills.globalCompositeOperation = 'destination-out';
@@ -241,11 +372,16 @@
             fills.clip();
             fills.fillStyle = rgba(MOON, 0.07 * level);
             fills.fill();
+            if (part.e === 1) {
+                fills.fillStyle = rgba(MOON, 0.16 * level);
+                fills.fill();
+            }
             // 가장자리에서 안쪽으로 스미는 빛 → 유리처럼 둥근 부피감.
             // 넓은 빛은 달빛처럼 푸르게, 윤곽 바로 안쪽만 선 색으로 물든다.
             // 작은 조각은 몇 번만 칠해도 충분하다(깃털 수백 장이 있는 그림의 속도).
+            fills.lineJoin = 'round';
             const widest = Math.min(112, item.span * 0.9);
-            for (let i = 0; i < item.rim; i += 1) {
+            for (let i = 0; i < [item.rim, 0, item.rim * 0.69][part.e || 0]; i += 1) {
                 fills.lineWidth = Math.max(1, (widest * Math.pow(1 - i / item.rim, 1.5) + 3) * map.k);
                 fills.strokeStyle = i < item.rim * 0.69
                     ? rgba(MOON, 0.336 / item.rim * level)
@@ -287,16 +423,22 @@
         ready.parts.forEach((item) => {
             const { part, line } = item;
             const tone = TONES[part.t || 0];
-            if (part.k === 'b') {
-                if ((part.d || 1) > detail || body <= 0) return;
+            if ((part.d || 1) > detail) return;
+            if (item.strands) {
+                if (body <= 0) return;
+                lines.save();
+                if (item.outline) { pathOf(lines, item.outline, map); lines.clip(); }
                 lines.beginPath();
-                item.barbs.forEach(([a, b, c]) => {
-                    lines.moveTo(map.x + a[0] * map.k, map.y + a[1] * map.k);
-                    lines.quadraticCurveTo(map.x + b[0] * map.k, map.y + b[1] * map.k, map.x + c[0] * map.k, map.y + c[1] * map.k);
+                item.strands.forEach((strand) => {
+                    const q = strand.map((c) => [map.x + c[0] * map.k, map.y + c[1] * map.k]);
+                    lines.moveTo(q[0][0], q[0][1]);
+                    if (q.length === 3) lines.quadraticCurveTo(q[1][0], q[1][1], q[2][0], q[2][1]);
+                    else lines.bezierCurveTo(q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1]);
                 });
                 lines.lineWidth = Math.max(part.w * map.k, 0.5 * dpr);
-                lines.strokeStyle = rgba(tone, 0.55 * body);
+                lines.strokeStyle = rgba(tone, ((part.d || 1) > 2 ? 0.55 : 0.8) * body);
                 lines.stroke();
+                lines.restore();
                 return;
             }
             if (part.k === 's') {
@@ -306,7 +448,7 @@
                 lines.fill();
                 lines.globalCompositeOperation = 'source-over';
             }
-            if (!part.w || (part.d || 1) > detail) return;
+            if (!part.w) return;
             const floor = [0, 1.05, 0.7, 0.5][part.d || 1] * dpr;
             const strokeWidth = Math.max(part.w * map.k, floor);
             const alpha = [0, 1, 0.78, 0.5][part.d || 1];
@@ -372,5 +514,5 @@
         return { k, x: width / 2 - (x0 + x1) / 2 * k, y: height / 2 - (y0 + y1) / 2 * k };
     }
 
-    window.SkyFigure = { draw, fit, prepare };
+    window.SkyFigure = { draw, fit, prepare, trace, spine, inside };
 }());

@@ -45,3 +45,5 @@ module.exports = () => {
     for (let i = 0; i < 24; i += 1) { const a = i / 24 * 6.2832; g.line([[A[0] + 36 * Math.cos(a), A[1] + 36 * Math.sin(a)], [A[0] + 43 * Math.cos(a), A[1] + 43 * Math.sin(a)]], { w: 1.6, d: 3 }); }
     return g;
 };
+module.exports.alt = '원을 그리는 제도용 컴퍼스';
+module.exports.notes = [[1, '두 다리를 잇는 경첩'], [0, '원의 중심에 꽂힌 바늘'], [2, '원을 긋는 펜촉']];
