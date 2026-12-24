@@ -27,9 +27,10 @@
     const QUIZ_ROUNDS = 10;
     const LIST_PAGE_SIZE = 12;
     const VALID_SPEED_COUNTS = new Set([8, 20, 44, 88]);
-    const WHOLE_SKY_WIDTH = 1000;
-    const WHOLE_SKY_HEIGHT = 500;
-    const WHOLE_SKY_HIT_RADIUS = 38;
+    const WHOLE_SKY_SIZE = 600;
+    const WHOLE_SKY_PADDING = 14;
+    const WHOLE_SKY_RIM = 112; // 극에서 잰 각도: 적도(90도)를 지나 반대쪽 하늘 22도까지
+    const WHOLE_SKY_HIT_RADIUS = 34;
     const PROGRESS_MILESTONES = [
         { count: 8, rank: '별길잡이' },
         { count: 20, rank: '성도 탐험가' },
@@ -1274,7 +1275,7 @@
         }
     };
     const miniSvgCache = new Map();
-    let wholeSkyStaticCache = '';
+    const wholeSkyStaticCache = {};
 
     const byId = (id) => document.getElementById(id);
     const elements = {
@@ -1519,8 +1520,6 @@
         resizeTimer: 0,
         mapPointer: null,
         mapSuppressClickUntil: 0,
-        mapScrollLeft: null,
-        mapScrollRatio: 0.5,
         scroll: Object.create(null)
     };
 
@@ -3479,46 +3478,28 @@
         requestAnimationFrame(() => focusElement(elements.speedResults.querySelector('.result-title')));
     }
 
-    function normalizeRightAscension(value) {
-        const numeric = Number(value) || 0;
-        const normalized = (((numeric + 180) % 360) + 360) % 360 - 180;
-        return normalized === -180 && numeric > 0 ? 180 : normalized;
-    }
+    // 전체 지도는 북쪽 하늘과 남쪽 하늘, 두 장의 둥근 성도로 나눈다. 극이 가운데에 오고
+    // 별자리는 가운데가 있는 쪽 원에 통째로 그린다. 한 장의 타원 지도보다 그림이 훨씬 덜 찌그러진다.
+    const SKY_DISCS = [
+        { key: 'north', name: '북쪽 하늘', pole: 1 },
+        { key: 'south', name: '남쪽 하늘', pole: -1 }
+    ];
 
-    function hammerProject(raDegrees, decDegrees) {
-        return hammerPlace(-normalizeRightAscension(raDegrees), decDegrees);
-    }
-
-    // 경도를 -180~180 으로 접지 않고 그대로 옮긴다(지도 가장자리를 넘는 그림을 이어 그릴 때)
-    function hammerPlace(longitude, decDegrees) {
-        const lambda = longitude * Math.PI / 180;
-        const phi = Math.max(-90, Math.min(90, Number(decDegrees) || 0)) * Math.PI / 180;
-        const denominator = Math.sqrt(Math.max(0.000001, 1 + Math.cos(phi) * Math.cos(lambda / 2)));
-        const x = (2 * Math.SQRT2 * Math.cos(phi) * Math.sin(lambda / 2)) / denominator;
-        const y = (Math.SQRT2 * Math.sin(phi)) / denominator;
-        const padding = 18;
+    // 두 원이 맞닿는 곳(북쪽 원의 아래, 남쪽 원의 위)이 적경 90도: 겨울 별자리들이 이어진다
+    function discPlace(disc, raDegrees, decDegrees) {
+        const polar = Math.min(150, 90 - disc.pole * (Number(decDegrees) || 0));
+        const reach = (WHOLE_SKY_SIZE / 2 - WHOLE_SKY_PADDING) / Math.tan(WHOLE_SKY_RIM / 3 * Math.PI / 180);
+        const radius = Math.tan(polar / 3 * Math.PI / 180) * reach;
+        const turn = ((Number(raDegrees) || 0) - 90) * Math.PI / 180;
         return [
-            WHOLE_SKY_WIDTH / 2 + (x / (2 * Math.SQRT2)) * (WHOLE_SKY_WIDTH / 2 - padding),
-            WHOLE_SKY_HEIGHT / 2 - (y / Math.SQRT2) * (WHOLE_SKY_HEIGHT / 2 - padding)
+            WHOLE_SKY_SIZE / 2 - radius * Math.sin(turn),
+            WHOLE_SKY_SIZE / 2 + disc.pole * radius * Math.cos(turn)
         ];
     }
 
-    function splitSkySegmentAtSeam(first, second) {
-        const ra1 = normalizeRightAscension(first[0]);
-        const ra2 = normalizeRightAscension(second[0]);
-        const dec1 = Number(first[1]) || 0;
-        const dec2 = Number(second[1]) || 0;
-        const rawDelta = ra2 - ra1;
-        if (Math.abs(rawDelta) <= 180) return [[ [ra1, dec1], [ra2, dec2] ]];
-
-        const unwrappedRa2 = rawDelta > 180 ? ra2 - 360 : ra2 + 360;
-        const boundary = unwrappedRa2 > 180 ? 180 : -180;
-        const ratio = (boundary - ra1) / (unwrappedRa2 - ra1);
-        const boundaryDec = dec1 + (dec2 - dec1) * ratio;
-        return [
-            [[ra1, dec1], [boundary, boundaryDec]],
-            [[-boundary, boundaryDec], [ra2, dec2]]
-        ];
+    function discOf(constellation) {
+        const [, dec] = sphericalCenterFor(SKY_LINES[constellation.abbr] || []);
+        return SKY_DISCS[dec >= 0 ? 0 : 1];
     }
 
     function sphericalCenterFor(lines) {
@@ -3535,60 +3516,49 @@
         return coordinatesFor(sum.map((value) => value / length));
     }
 
-    function projectedPointString(point) {
-        const projected = hammerProject(point[0], point[1]);
-        return `${projected[0].toFixed(2)},${projected[1].toFixed(2)}`;
-    }
-
-    function wholeSkyStaticMarkup() {
-        if (wholeSkyStaticCache) return wholeSkyStaticCache;
-        const grid = [];
-        [-60, -30, 0, 30, 60].forEach((declination) => {
-            const points = [];
-            for (let ra = -180; ra <= 180; ra += 5) points.push(projectedPointString([ra, declination]));
-            grid.push(`<polyline points="${points.join(' ')}"/>`);
+    function wholeSkyStaticMarkup(disc) {
+        if (wholeSkyStaticCache[disc.key]) return wholeSkyStaticCache[disc.key];
+        const middle = WHOLE_SKY_SIZE / 2;
+        const ring = (dec) => Math.abs(discPlace(disc, 90, dec * disc.pole)[1] - middle).toFixed(2);
+        const rings = [60, 30, 0].map((dec) => `<circle class="${dec ? '' : 'whole-map-equator'}" cx="${middle}" cy="${middle}" r="${ring(dec)}"/>`);
+        const spokes = [0, 30, 60, 90, 120, 150].map((ra) => {
+            const ends = [ra, ra + 180].map((value) => discPlace(disc, value, disc.pole * (90 - WHOLE_SKY_RIM)));
+            return `<line x1="${ends[0][0].toFixed(2)}" y1="${ends[0][1].toFixed(2)}" x2="${ends[1][0].toFixed(2)}" y2="${ends[1][1].toFixed(2)}"/>`;
         });
-        [-120, -60, 0, 60, 120].forEach((rightAscension) => {
-            const points = [];
-            for (let dec = -90; dec <= 90; dec += 3) points.push(projectedPointString([rightAscension, dec]));
-            grid.push(`<polyline points="${points.join(' ')}"/>`);
-        });
-
         const stars = SKY_STARS
-            .filter((star) => star[2] <= 4.35)
+            .filter((star) => star[2] <= 4.35 && 90 - disc.pole * star[1] <= WHOLE_SKY_RIM - 1)
             .map((star) => {
-                const point = hammerProject(star[0], star[1]);
+                const point = discPlace(disc, star[0], star[1]);
                 const radius = Math.max(0.45, 1.65 - star[2] * 0.22);
                 return `<circle cx="${point[0].toFixed(2)}" cy="${point[1].toFixed(2)}" r="${radius.toFixed(2)}"/>`;
             })
             .join('');
-        wholeSkyStaticCache = `
-            <ellipse class="whole-map-outline" cx="${WHOLE_SKY_WIDTH / 2}" cy="${WHOLE_SKY_HEIGHT / 2}"
-                rx="${WHOLE_SKY_WIDTH / 2 - 18}" ry="${WHOLE_SKY_HEIGHT / 2 - 18}"/>
-            <g class="whole-map-grid">${grid.join('')}</g>
+        wholeSkyStaticCache[disc.key] = `
+            <circle class="whole-map-outline" cx="${middle}" cy="${middle}" r="${middle - WHOLE_SKY_PADDING}"/>
+            <g class="whole-map-grid">${rings.join('')}${spokes.join('')}</g>
             <g class="whole-map-background-stars">${stars}</g>
         `;
-        return wholeSkyStaticCache;
+        return wholeSkyStaticCache[disc.key];
     }
 
-    // 그림 좌표를 전체 지도 좌표로 옮기는 변환. 별자리 가운데 둘레의 점들로 맞춘 근사(아핀)이다.
-    // turn 은 지도 가장자리(적경 180도)를 넘는 별자리를 반대쪽에도 그릴 때 쓰는 ±360도.
-    function wholeSkyMatrix(constellation, turn) {
+    // 그림 좌표를 전체 지도 좌표로 옮기는 변환. 별자리를 이루는 별들과 그 둘레의 점들로 맞춘 근사(아핀)이다.
+    function wholeSkyMatrix(constellation, disc) {
         const unit = skyGeometry(constellation, 1000, 1000);
         const lines = SKY_LINES[constellation.abbr] || [];
         const [centerRa, centerDec] = sphericalCenterFor(lines);
-        const ra0 = normalizeRightAscension(centerRa);
         const spread = 16 / Math.max(0.25, Math.cos(centerDec * Math.PI / 180));
         const rows = [];
+        const add = (ra, dec) => {
+            const projected = unit.project(ra, dec);
+            if (projected) rows.push([unit.toScreen(projected), discPlace(disc, ra, dec)]);
+        };
         for (let i = -2; i <= 2; i += 1) {
             for (let j = -2; j <= 2; j += 1) {
-                const ra = ra0 + i * spread / 2;
                 const dec = centerDec + j * 4;
-                if (Math.abs(dec) > 88) continue;
-                const projected = unit.project(ra, dec);
-                if (projected) rows.push([unit.toScreen(projected), hammerPlace(-(ra + turn), dec)]);
+                if (Math.abs(dec) <= 88) add(centerRa + i * spread / 2, dec);
             }
         }
+        lines.flat().forEach((point) => add(point[0], point[1]));
         const mean = (pick) => rows.reduce((sum, row) => sum + pick(row), 0) / rows.length;
         const mx = mean((row) => row[0][0]);
         const my = mean((row) => row[0][1]);
@@ -3609,57 +3579,78 @@
         return [a, b, c, d, e, f];
     }
 
-    function wholeSkyPicture(constellation) {
+    function wholeSkyPicture(constellation, disc) {
         const box = figureBox(constellation.abbr);
         if (!box) return '';
-        const points = (SKY_LINES[constellation.abbr] || []).flat().map((point) => normalizeRightAscension(point[0]));
-        const crosses = Math.max(...points) - Math.min(...points) > 180;
-        const center = normalizeRightAscension(sphericalCenterFor(SKY_LINES[constellation.abbr])[0]);
-        const turns = crosses ? [0, center > 0 ? -360 : 360] : [0];
         const room = 24;
         const source = `./assets/cards/${constellation.abbr}-m.webp?v=${FIGURES.v}`;
-        return turns.map((turn) => `<image class="whole-map-picture" href="${escapeHTML(source)}"
+        return `<image class="whole-map-picture" href="${escapeHTML(source)}"
             x="${box[0] - room}" y="${box[1] - room}" width="${box[2] - box[0] + room * 2}" height="${box[3] - box[1] + room * 2}"
-            preserveAspectRatio="none" transform="matrix(${wholeSkyMatrix(constellation, turn).map((value) => value.toFixed(5)).join(' ')})"/>`).join('');
+            preserveAspectRatio="none" transform="matrix(${wholeSkyMatrix(constellation, disc).map((value) => value.toFixed(5)).join(' ')})"/>`;
     }
 
-    // 이름을 적을 자리: 그림 가운데의 바로 아래. 가장자리에서는 그림이 기울므로 아래쪽 테두리를 따라 찾는다.
-    function wholeSkyLabelSpot(constellation) {
-        const [x0, y0, x1, y1] = figureBox(constellation.abbr);
-        const [a, b, c, d, e, f] = wholeSkyMatrix(constellation, 0);
-        const x = (x0 + x1) / 2;
-        const y = (y0 + y1) / 2;
-        const under = Math.max(x0, Math.min(x1, x + (Math.abs(a) > 1e-6 ? c * (y - y1) / a : 0)));
-        return [a * x + c * y + e, Math.min(WHOLE_SKY_HEIGHT - 20, b * under + d * y1 + f + 9)];
+    // 지도에서 차지하는 자리(가운데와 반너비, 반높이)
+    function wholeSkyExtent(constellation, disc) {
+        const box = figureBox(constellation.abbr);
+        const points = box
+            ? (() => {
+                const [a, b, c, d, e, f] = wholeSkyMatrix(constellation, disc);
+                return [[box[0], box[1]], [box[2], box[1]], [box[0], box[3]], [box[2], box[3]]]
+                    .map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
+            })()
+            : (SKY_LINES[constellation.abbr] || []).flat().map((point) => discPlace(disc, point[0], point[1]));
+        const xs = points.map((point) => point[0]);
+        const ys = points.map((point) => point[1]);
+        const shrink = box ? 0.82 : 1;
+        return {
+            x: (Math.min(...xs) + Math.max(...xs)) / 2,
+            y: (Math.min(...ys) + Math.max(...ys)) / 2,
+            w: (Math.max(...xs) - Math.min(...xs)) / 2 * shrink,
+            h: (Math.max(...ys) - Math.min(...ys)) / 2 * shrink
+        };
     }
 
-    function wholeSkyConstellationMarkup(constellation) {
+    // 이름표: 큰 별자리부터 그림의 아래나 위에 적는다. 다른 이름과 겹치거나 이웃 그림의 한가운데를 가리면 적지 않는다.
+    function wholeSkyLabels(disc, items, size) {
+        const placed = [];
+        const all = items.map((constellation) => ({ constellation, extent: wholeSkyExtent(constellation, disc) }));
+        const covers = (x, y, own) => all.some(({ extent }) => extent !== own
+            && Math.hypot((x - extent.x) / extent.w, (y - size * 0.35 - extent.y) / extent.h) < 0.62);
+        return [...all]
+            .sort((first, second) => second.extent.w * second.extent.h - first.extent.w * first.extent.h)
+            .map(({ constellation, extent }) => {
+                const text = parseName(constellation).korean.replace(/자리$/, '');
+                const half = text.length * size * 0.48 + 2;
+                const spots = [
+                    [extent.x, extent.y + extent.h + size * 0.7], [extent.x, extent.y - extent.h - size * 0.4],
+                    [extent.x - extent.w * 0.5, extent.y + extent.h + size * 0.4], [extent.x + extent.w * 0.5, extent.y + extent.h + size * 0.4]
+                ];
+                const spot = spots.find(([x, y]) => x - half > 4 && x + half < WHOLE_SKY_SIZE - 4 && y - size > 2 && y < WHOLE_SKY_SIZE - 4 && !covers(x, y, extent)
+                    && placed.every((other) => Math.abs(other.x - x) > other.half + half + 2 || Math.abs(other.y - y) > size * 1.12));
+                if (!spot) return '';
+                placed.push({ x: spot[0], y: spot[1], half });
+                return `<text x="${spot[0].toFixed(1)}" y="${spot[1].toFixed(1)}">${escapeHTML(text)}</text>`;
+            })
+            .join('');
+    }
+
+    function wholeSkyConstellationMarkup(constellation, disc) {
         const lines = SKY_LINES[constellation.abbr] || [];
         const registered = state.learned.has(keyFor(constellation));
         const segments = [];
         const starPoints = new Map();
         lines.forEach((line) => {
-            line.forEach((point) => {
-                const projected = hammerProject(point[0], point[1]);
-                starPoints.set(`${projected[0].toFixed(1)}:${projected[1].toFixed(1)}`, projected);
-            });
-            for (let index = 1; index < line.length; index += 1) {
-                splitSkySegmentAtSeam(line[index - 1], line[index]).forEach((segment) => {
-                    const first = hammerProject(segment[0][0], segment[0][1]);
-                    const second = hammerProject(segment[1][0], segment[1][1]);
-                    segments.push(`<line x1="${first[0].toFixed(2)}" y1="${first[1].toFixed(2)}"
-                        x2="${second[0].toFixed(2)}" y2="${second[1].toFixed(2)}"/>`);
-                });
-            }
+            const points = line.map((point) => discPlace(disc, point[0], point[1]));
+            points.forEach((point) => starPoints.set(`${point[0].toFixed(1)}:${point[1].toFixed(1)}`, point));
+            segments.push(`<polyline points="${points.map((point) => `${point[0].toFixed(2)},${point[1].toFixed(2)}`).join(' ')}"/>`);
         });
-        const center = hammerProject(...sphericalCenterFor(lines));
+        const center = discPlace(disc, ...sphericalCenterFor(lines));
         const picture = registered && Boolean(figureBox(constellation.abbr));
         const stars = registered
             ? Array.from(starPoints.values()).map((point) => (
                 `<circle class="whole-map-vertex" cx="${point[0].toFixed(2)}" cy="${point[1].toFixed(2)}" r="${picture ? 1.25 : 2.3}"/>`
             )).join('')
             : '';
-        const label = picture ? wholeSkyLabelSpot(constellation) : [center[0], center[1] - 9];
         const names = parseName(constellation);
         const interactive = registered
             ? `data-map-abbr="${escapeHTML(constellation.abbr)}" data-map-x="${center[0].toFixed(2)}"
@@ -3674,7 +3665,6 @@
                 ${registered ? `
                     <circle class="whole-map-hit" cx="${center[0].toFixed(2)}" cy="${center[1].toFixed(2)}" r="${WHOLE_SKY_HIT_RADIUS}"/>
                     ${picture ? '' : `<circle class="whole-map-anchor" cx="${center[0].toFixed(2)}" cy="${center[1].toFixed(2)}" r="4"/>`}
-                    <text x="${label[0].toFixed(2)}" y="${label[1].toFixed(2)}">${escapeHTML(picture ? names.korean.replace(/자리$/, '') : constellation.abbr)}</text>
                 ` : ''}
             </g>
         `;
@@ -3691,42 +3681,33 @@
         };
     }
 
-    function restoreWholeSkyMapScroll() {
-        const viewport = elements.collectionMapViewport;
-        const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-        if (!maxScroll) {
-            viewport.scrollLeft = 0;
-            state.mapScrollLeft = 0;
-            return;
-        }
-        const ratio = Number.isFinite(state.mapScrollRatio)
-            ? Math.max(0, Math.min(1, state.mapScrollRatio))
-            : 0.5;
-        viewport.scrollLeft = maxScroll * ratio;
-        state.mapScrollLeft = viewport.scrollLeft;
-    }
-
     function renderWholeSkyMap() {
         const registeredCount = state.learned.size;
         const percentage = Math.round((registeredCount / atlas.length) * 100);
         const milestone = progressMilestone(registeredCount);
         elements.collectionMap.innerHTML = `
-            <svg class="whole-sky-map ${registeredCount === atlas.length ? 'is-complete' : ''}"
-                viewBox="0 0 ${WHOLE_SKY_WIDTH} ${WHOLE_SKY_HEIGHT}" role="group"
-                aria-label="88개 중 ${registeredCount}개가 등록된 전체 별자리 지도">
-                <defs>
-                    <filter id="whole-map-glow" x="-60%" y="-60%" width="220%" height="220%">
-                        <feGaussianBlur stdDeviation="3.2" result="blur"/>
-                        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-                    </filter>
-                    <clipPath id="whole-map-edge"><ellipse cx="${WHOLE_SKY_WIDTH / 2}" cy="${WHOLE_SKY_HEIGHT / 2}"
-                        rx="${WHOLE_SKY_WIDTH / 2 - 18}" ry="${WHOLE_SKY_HEIGHT / 2 - 18}"/></clipPath>
-                </defs>
-                ${wholeSkyStaticMarkup()}
-                <g class="whole-map-pictures" clip-path="url(#whole-map-edge)">${atlas
-                    .filter((constellation) => state.learned.has(keyFor(constellation))).map(wholeSkyPicture).join('')}</g>
-                <g class="whole-map-atlas">${atlas.map(wholeSkyConstellationMarkup).join('')}</g>
-            </svg>
+            <svg class="whole-map-defs" width="0" height="0" aria-hidden="true"><defs>
+                <filter id="whole-map-glow" x="-60%" y="-60%" width="220%" height="220%">
+                    <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+            </defs></svg>
+            ${SKY_DISCS.map((disc) => {
+                const members = atlas.filter((constellation) => discOf(constellation) === disc);
+                const lit = members.filter((constellation) => state.learned.has(keyFor(constellation)));
+                return `
+                <figure class="sky-disc">
+                    <svg class="whole-sky-map ${registeredCount === atlas.length ? 'is-complete' : ''}" data-disc="${disc.key}"
+                        viewBox="0 0 ${WHOLE_SKY_SIZE} ${WHOLE_SKY_SIZE}" role="group"
+                        aria-label="${disc.name} 별자리 ${members.length}개 중 ${lit.length}개 등록">
+                        ${wholeSkyStaticMarkup(disc)}
+                        <g class="whole-map-pictures">${lit.map((constellation) => wholeSkyPicture(constellation, disc)).join('')}</g>
+                        <g class="whole-map-atlas">${members.map((constellation) => wholeSkyConstellationMarkup(constellation, disc)).join('')}</g>
+                        <g class="whole-map-names" aria-hidden="true"></g>
+                    </svg>
+                    <figcaption><strong>${disc.name}</strong><span>${lit.length} / ${members.length}</span></figcaption>
+                </figure>`;
+            }).join('')}
         `;
         elements.collectionMapStatus.textContent = registeredCount === atlas.length
             ? '88개의 공식 별자리가 모두 빛납니다. 전체 별자리 도감을 완성했습니다.'
@@ -3741,7 +3722,21 @@
             ? '별지도 완성'
             : '다음 미등록 별자리';
 
-        requestAnimationFrame(restoreWholeSkyMapScroll);
+        writeWholeSkyLabels();
+    }
+
+    // 이름의 크기는 화면에서 늘 같아 보이게, 원이 그려진 너비에 맞춘다
+    function writeWholeSkyLabels() {
+        elements.collectionMap.querySelectorAll('.whole-sky-map').forEach((map) => {
+            const width = map.getBoundingClientRect().width;
+            if (!width) return;
+            const disc = SKY_DISCS.find((item) => item.key === map.dataset.disc);
+            const size = WHOLE_SKY_SIZE / width * (width < 440 ? 9.5 : 10.5);
+            const lit = atlas.filter((constellation) => state.learned.has(keyFor(constellation)) && discOf(constellation) === disc);
+            const names = map.querySelector('.whole-map-names');
+            names.setAttribute('font-size', size.toFixed(2));
+            names.innerHTML = wholeSkyLabels(disc, lit, size);
+        });
     }
 
     function collectionItems(collection) {
@@ -3831,14 +3826,14 @@
 
     function nearestMapConstellation(event) {
         if (!event.detail || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return null;
-        const mapSvg = elements.collectionMap.querySelector('.whole-sky-map');
+        const mapSvg = event.target.closest('.whole-sky-map');
         const bounds = mapSvg?.getBoundingClientRect();
         if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
-        const mapX = ((event.clientX - bounds.left) / bounds.width) * WHOLE_SKY_WIDTH;
-        const mapY = ((event.clientY - bounds.top) / bounds.height) * WHOLE_SKY_HEIGHT;
+        const mapX = ((event.clientX - bounds.left) / bounds.width) * WHOLE_SKY_SIZE;
+        const mapY = ((event.clientY - bounds.top) / bounds.height) * WHOLE_SKY_SIZE;
         let nearest = null;
         let nearestDistance = Number.POSITIVE_INFINITY;
-        elements.collectionMap.querySelectorAll('[data-map-x][data-map-y]').forEach((mapItem) => {
+        mapSvg.querySelectorAll('[data-map-x][data-map-y]').forEach((mapItem) => {
             const distance = Math.hypot(
                 mapX - Number(mapItem.dataset.mapX),
                 mapY - Number(mapItem.dataset.mapY)
@@ -4001,12 +3996,6 @@
             event.preventDefault();
             openMapConstellation(mapItem);
         });
-        elements.collectionMapViewport.addEventListener('scroll', () => {
-            const viewport = elements.collectionMapViewport;
-            const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-            state.mapScrollLeft = viewport.scrollLeft;
-            if (maxScroll) state.mapScrollRatio = viewport.scrollLeft / maxScroll;
-        }, { passive: true });
         elements.collectionMapViewport.addEventListener('pointerdown', (event) => {
             state.mapPointer = { x: event.clientX, y: event.clientY, moved: false };
         }, { passive: true });
@@ -4031,7 +4020,7 @@
                 if (state.sky && state.sky.mode !== '3d') state.sky.stage.resize();
                 if (featuredStage && state.currentRoute === 'explore') featuredStage.resize();
                 if (state.quiz && state.quiz.stage) state.quiz.stage.resize();
-                if (state.currentRoute.startsWith('collection/')) restoreWholeSkyMapScroll();
+                if (state.currentRoute.startsWith('collection/')) writeWholeSkyLabels();
             }, 120);
         });
         window.addEventListener('storage', (event) => {
