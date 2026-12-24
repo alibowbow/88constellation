@@ -1,8 +1,8 @@
 // 쌍둥이자리: 폴룩스와 카스토르가 두 얼굴, 와사트가 폴룩스의 허리, 알헤나가 폴룩스의 발목, λ 가 월계관 쥔 손, 메브수타·테자트·프로푸스가 카스토르의 다리와 발.
-const { Figure, frame, along, ellipsePoints } = require('./lib');
+const { Figure, tube, frame, along, ellipsePoints } = require('./lib');
 const { face, curly, drape, lay, flank, fuse, limb, on, armShapes, armLines, legShapes, legLines, torsoShapes, put, deg, GRIP, fingers, SOLE, footLines } = require('./_heroes');
 const { stand } = require('./_women');
-const { clasp, spark, pilos } = require('./_kings');
+const { spark, pilos } = require('./_kings');
 
 module.exports = () => {
     const g = new Figure();
@@ -20,8 +20,8 @@ module.exports = () => {
         g.shape([spear(846, -7, 1), spear(866, -8), spear(886, -19), spear(918, -13), spear(966, 0, 1), spear(918, 13), spear(886, 19), spear(866, 8), spear(846, 7, 1)], { w: 3.2, f: 1.8 }); g.line([spear(862, 0), spear(956, 0)], { w: 1.8 });
         [400, 412, 812, 824].forEach((u) => g.line([spear(u, -6), spear(u + 2, 0), spear(u, 6)], { w: 1.8 }));
 
-        // 서로의 등 뒤로 두른 팔
-        g.tube([[540, 212, 28], [592, 292, 25], [690, 340, 18]], { w: 3.4, f: 1.3 }); g.tube([[...B.SL, 26], [500, 176, 22], [400, 176, 18]], { w: 3.4, f: 1.3 });
+        // 서로의 등 뒤로 두른 팔: 폴룩스의 팔은 형의 등 뒤로 사라지고, 카스토르의 팔은 동생의 목 뒤를 돌아 어깨 위로 나온다
+        g.tube([[540, 212, 28], [592, 292, 25], [660, 340, 18]], { w: 3.4, f: 1.3 }); g.tube([[...B.SL, 27], [516, 166, 22], [462, 148, 18], [420, 156, 16]], { w: 3.6, f: 1.6 });
 
         // 다리 네 개
         [[A, 'L', true, 1], [A, 'R', false, -1], [B, 'L', false, 1], [B, 'R', false, -1]].forEach(([q, k, flip, front]) => {
@@ -64,9 +64,10 @@ module.exports = () => {
         along(wreath, 17, (p, a, t, i) => { const k = (t < 0.5 ? 1 : -1); [1, -1].forEach((e) => { const b = a + (k > 0 ? Math.PI : 0) + e * 0.5; const q = frame(p, [p[0] + Math.cos(b), p[1] + Math.sin(b)]); g.shape([q(0, 0, 1), q(12, -6), q(28, 0, 1), q(12, 6)], { w: 2.3, f: 1.4 }); }); }, true);
         g.shape(put(GRIP, ga), { w: 3.4, f: 2 }); fingers(g, ga);
 
-        // 서로를 감싼 손
-        clasp(g, [[[356, 180], [352, 214]], [[369, 173], [366, 222]], [[383, 169], [382, 224]], [[397, 167], [399, 217]]], 7.6);
-        clasp(g, [[[708, 312], [676, 322]], [[705, 326], [664, 338]], [[702, 340], [662, 353]], [[700, 354], [670, 367]]], 7.4);
+        // 동생의 어깨에 얹은 카스토르의 아래팔과 손: 목 뒤에서 나와 어깨를 넘어 늘어진다
+        const tips = [[[364, 206], [353, 226], [348, 244]], [[372, 210], [364, 232], [360, 256]], [[381, 211], [375, 236], [372, 260]], [[389, 208], [386, 230], [383, 251]]];
+        limb(g, [tube('441,147,16 420,157,16.5 398,174,13 387,187,13', { cap: ['flat', 'round'] }), ellipsePoints(377, 199, 18, 17, 20), tube('394,186,8 405,200,6.8 406,218,5.6'), ...tips.map(([a, b, c]) => tube([[...a, 7], [...b, 6.8], [...c, 5.6]]))], { root: [441, 147], next: [398, 174], reach: 3, soften: 4, w: 3.2, f: 2.1 });
+        ['368,212 359,230 354,248', '376,214 370,236 366,256', '385,213 381,234 378,254'].forEach((l) => g.line(l, { w: 2 })); g.line('430,158 412,168 399,182', { w: 1.7, t: 1 }); g.line('435,126 440,146 454,168', { w: 2.8, d: 1 });
 
         // 마주 보는 두 얼굴
         g.place({ x: A.HD[0], y: A.HD[1], s: s * 1.06, rot: 4 }, (h) => {
@@ -85,5 +86,5 @@ module.exports = () => {
     return g;
 };
 module.exports.turn = -55;
-module.exports.alt = '어깨동무하고 마주 보는 쌍둥이 카스토르와 폴룩스';
+module.exports.alt = '동생의 어깨에 팔을 두르고 마주 보는 쌍둥이 카스토르와 폴룩스';
 module.exports.notes = [[5, '동생 폴룩스의 얼굴'], [4, '형 카스토르의 얼굴'], [9, '폴룩스의 발목'], [2, '카스토르의 허벅지'], [1, '카스토르의 발목'], [7, '폴룩스의 허리'], [11, '월계관을 쥔 손']];

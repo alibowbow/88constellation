@@ -1,16 +1,15 @@
 // 궁수자리: 카우스 세 별(보레알리스·메디아·아우스트랄리스)이 활, 알나슬이 화살촉, 눈키가 가슴, τ 가 시위를 당긴 손, 알발다가 뒷머리, 아르카브가 앞발이다.
-const { Figure, tube, ellipsePoints, frame } = require('./lib');
-const { person, head, fist } = require('./parts');
+const { Figure, tube, ellipsePoints, frame, dense, inside, simplify } = require('./lib');
+const { face, fuse: join, on, armShapes, armLines, torsoShapes, put, deg, GRIP, fingers } = require('./_heroes');
 const { trunk, leg, hooves, muscles, fuse, glide, hair, mane, ribbon } = require('./_horses');
 
 module.exports = () => {
     const g = new Figure(); const u = 168;
     const T = trunk({ x: 432, y: 528, u, rot: -3 });
-    const p = person({
-        s: 0.84, face: 1, neck: [492, 362], hip: [470, 566],
-        L: { shoulder: [436, 392], elbow: [312, 348], wrist: [446, 414] },
-        R: { shoulder: [548, 394], elbow: [636, 432], wrist: [706, 480] }
-    });
+    // 사람: 목 N, 골반 P, 뒤로 당긴 팔 SL-EL-WL, 활을 든 팔 SR-ER-WR
+    const H = 94; const s = H / 110; const N = [492, 364]; const P = [470, 560]; const HD = [502, 284];
+    const SL = [448, 374]; const EL = [314, 358]; const WL = [430, 420]; const SR = [534, 390]; const ER = [628, 430]; const WR = [698, 477];
+    const gl = { x: WL[0], y: WL[1], s, rot: deg(EL, WL) - 8 }; const gr = { x: WR[0], y: WR[1], s: s * 1.05, rot: deg(ER, WR) - 16 };
 
     // 꼬리
     hair(g, '140,566 88,540 48,600 50,690 14,770', '148,588 100,566 76,620 82,710 70,800', 5, { fat: 1.7 });
@@ -30,37 +29,41 @@ module.exports = () => {
     // 말 몸과 사람 몸통
     const fore = leg('fore', [[430, 660], [398, 764], [402, 840], [416, 868]], { u });
     const hind = leg('hind', [[214, 672], [220, 762], [260, 844], [282, 872]], { u });
-    g.shape(fuse([T, tube([[464, 612, 84], [470, 552, 48]]), ellipsePoints(500, 628, 64, 58, 10), fore, hind, ellipsePoints(258, 656, 46, 40, -20), ...p.torsoShapes(), p.neckTube([498, 300])], { soften: 22, sigma: 5 }), { w: 4.4, f: 2 });
-    hooves(g, fore); hooves(g, hind); muscles(g, T, { shoulder: false }); p.muscles(g);
+    const whole = fuse([T, tube([[464, 612, 84], [470, 552, 48]]), ellipsePoints(500, 628, 64, 58, 10), fore, hind, ellipsePoints(258, 656, 46, 40, -20), ...torsoShapes({ N, P, SL, SR, head: HD, H, waist: 0.96 })], { soften: 20, sigma: 4 });
+    const upper = armShapes(SL, EL, WL, H, { m: 1.12 }).slice(0, 4); // 위팔은 몸통과 한 덩어리로 어깨에서 뻗는다
+    g.shape(join([whole, ...upper, ellipsePoints(436, 364, 34, 25, 8), ellipsePoints(408, 400, 34, 18, 20), ...armShapes(SR, ER, WR, H, { m: 1.06 }), put(GRIP, gr)], 11), { w: 4.2, f: 2 });
+    hooves(g, fore); hooves(g, hind); muscles(g, T, { shoulder: false });
+    armLines(g, SR, ER, WR, H, { m: 1.06 }); g.line(on(SL, EL, H, [[-0.06, -0.2], [0.18, -0.13], [0.4, 0.06]]), { w: 2 }); g.line(on(SL, EL, H, [[0.42, 0.02], [0.66, 0.03], [0.88, 0.02]]), { w: 1.9, t: 1 });
+    const body = (l, o) => g.line(on(N, P, H, l), { w: 2.1, ...o });
+    body([[0.12, -0.08], [0.32, -0.08], [0.6, -0.06], [0.8, -0.04]], { w: 1.9 }); body([[0.34, -0.12], [0.4, -0.34], [0.35, -0.56], [0.25, -0.66]], { w: 2.4 }); body([[0.36, -0.02], [0.41, 0.2], [0.37, 0.48]], { w: 2.4 });
+    [0.51, 0.6, 0.69].forEach((t) => { body([[t, -0.11], [t + 0.014, -0.24], [t, -0.36]], { w: 1.6, d: 3 }); body([[t, -0.01], [t + 0.014, 0.12], [t, 0.24]], { w: 1.6, d: 3 }); });
+    body([[0.48, 0.46], [0.62, 0.36], [0.8, 0.32]], { w: 1.8 }); body([[0.5, -0.5], [0.64, -0.44], [0.8, -0.4]], { w: 1.8 });
     g.line('544,604 538,636 520,668', { w: 2, t: 1 }); g.line('440,568 424,606 420,648', { w: 2.4 });
 
 
     // 활
     const bow = g.tube('798,258,3 786,276,5 750,304,7 714,346,8 695,390,9 703,436,9 719,474,9 726,500,10 720,534,9 704,574,9 697,612,8 705,646,7 726,672,5 746,682,3', { w: 3.6, f: 1.8 });
     [0.09, 0.2, 0.8, 0.91].forEach((t) => g.line(bow.ring(t, 0.3), { w: 2 }));
-    p.arm(g, 'R', { hand: 'none' });
-    g.line('562,410 588,426 618,424', { w: 2 }); g.line('648,430 672,446 692,464', { w: 1.8, t: 1 });
-
     // 시위와 화살
-    [[774, 285], [721, 667]].forEach(([x, y]) => g.tube([[x, y, 1], [480, 426, 1]], { cap: 'flat', w: 2.2, f: 1.5, t: 1 }));
+    [[774, 285], [721, 667]].forEach(([x, y]) => g.tube([[x, y, 1], [478, 426, 1]], { cap: 'flat', w: 2.2, f: 1.5, t: 1 }));
     const a = frame([470, 423], [804, 518]);
     g.shape([a(0, -2.6, 1), a(330, -2.6, 1), a(330, 2.6, 1), a(0, 2.6, 1)], { w: 2.4, f: 1.8 });
     [1, -1].forEach((k) => { g.shape([a(36, 2 * k, 1), a(48, 13 * k), a(84, 13 * k, 1), a(74, 2 * k, 1)], { w: 2.2, f: 1.2, t: 1 }); [48, 58, 68].forEach((s) => g.line([a(s, 3 * k), a(s + 8, 11 * k)], { w: 1.3, t: 1, d: 3 })); });
     g.shape([a(324, 0, 1), a(314, -15, 1), a(372, 0, 1), a(314, 15, 1)], { w: 3, f: 1.9 }); g.line([a(326, 0), a(346, 0), a(364, 0)], { w: 1.8 });
-    fist(g, { x: 704, y: 484, s: 0.8, rot: 30 });
+    fingers(g, gr);
 
-    // 시위를 당긴 팔: 위팔 위로 아래팔이 접힌다
-    g.patch('462,362 430,354 392,344 352,330 318,322 300,330! 306,352 350,396 420,424 452,420', { f: 1.7, flat: false, soft: true });
-    g.contour('462,360 430,352 392,342 352,328 320,320 300,328', { w: 3.8 });
-    g.shape('300,328! 318,330 340,346 372,364 408,384 450,402! 446,428! 408,422 370,412 336,394 308,368 296,346', { w: 3.8, f: 1.9 });
-    g.line('330,360 362,380 404,402', { w: 1.8, t: 1 }); g.line('446,374 420,368 400,376', { w: 2 }); g.line('306,340 314,346 318,356', { w: 1.8 });
-    fist(g, { x: 448, y: 416, s: 0.8, rot: 18 });
+    // 시위를 당긴 아래팔: 팔꿈치에서 접혀 위팔 앞으로 돌아온다. 접힌 곳만 윤곽을 비워 한 팔로 잇는다.
+    const fore2 = join([...armShapes(SL, EL, WL, H, { m: 1.12 }).slice(4), put(GRIP, gl)], 10); const sleeve = dense(join(upper, 11), true);
+    g.patch(fore2, { f: 2, flat: false, soft: true });
+    const rim = dense(fore2, true); const hide = ([x, y]) => x < 350 && inside(x, y, sleeve); const from = rim.findIndex((q, i) => hide(q) && !hide(rim[(i + 1) % rim.length])); const open = [];
+    for (let i = 1; i < rim.length; i += 1) { const q = rim[(from + i) % rim.length]; if (hide(q)) break; open.push(q); }
+    g.contour(simplify(open, 0.6), { w: 4 }); g.line(on(EL, WL, H, [[0.12, 0.02], [0.4, 0.03], [0.74, 0.02]]), { w: 1.9, t: 1 }); fingers(g, gl);
 
     // 머리: 머리끈 자락이 ξ 와 ρ 를 지나 날린다
     ribbon(g, '458,262 430,238 404,214 382,184 372,146 344,112 300,104 258,120', 10, { twist: 1.9, phase: 0.15 });
     ribbon(g, '458,266 420,262 388,248 356,250 326,238 290,242', 9, { twist: 2.1, phase: 0.9 });
-    head(g, { x: 502, y: 284, s: 0.84 }, { kind: 'man', hair: 'none' });
-    g.place({ x: 502, y: 284, s: 0.84 }, (h) => {
+    g.place({ x: HD[0], y: HD[1], s: s * 1.02 }, (h) => {
+        face(h, 'man');
         h.shape('36,-36! 32,-50 14,-62 -10,-66 -34,-58 -50,-42 -56,-16 -50,10 -36,28! -26,20 -21,6 -16,-6 -8,-20 6,-28 22,-34', { w: 3.2, f: 1.5 });
         mane(h, '-20,-24 -30,-8 -30,10 -24,24', '-96,-34 -106,0 -92,38 -58,66', 5, { bend: 0.16, wave: 0.15, fat: 1.55, wild: 0.6, w: 2.8, f: 1.5, seed: 4 });
         ['26,-50 8,-56 -14,-55 -34,-45', '18,-34 2,-30 -12,-18 -19,-2', '26,-37 6,-36 -14,-26 -26,-10'].forEach((l) => h.line(l, { w: 1.8 }));
@@ -70,4 +73,4 @@ module.exports = () => {
     return g;
 };
 module.exports.alt = '활시위를 한껏 당긴 반인반마 궁수';
-module.exports.notes = [[1, '활의 아래쪽'], [15, '가슴'], [16, '화살촉'], [2, '활의 손잡이'], [3, '활의 위쪽'], [6, '앞다리의 무릎'], [5, '앞발']];
+module.exports.notes = [[1, '활의 아래쪽'], [15, '가슴'], [16, '화살촉'], [17, '시위를 당긴 손'], [2, '활의 손잡이'], [6, '앞다리의 무릎'], [5, '앞발']];
