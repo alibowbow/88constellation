@@ -296,21 +296,21 @@
         return figure.ready;
     }
 
-    function pathOf(context, line, map) {
-        context.beginPath();
-        line.forEach((p, i) => {
-            const x = map.x + p[0] * map.k;
-            const y = map.y + p[1] * map.k;
-            if (i) context.lineTo(x, y); else context.moveTo(x, y);
-        });
-        context.closePath(); // 닫지 않으면 넓은 빛이 이음매에서 갈라진다
+    // 모양은 그림 좌표로 만들어 두고, 화면 크기는 변환(setTransform)에 맡긴다.
+    // 빛이 자라나는 동안 수백 조각을 다시 계산하지 않고, 해상도가 바뀌어도 그대로 쓴다.
+    function pathOf(line) {
+        const path = new Path2D();
+        line.forEach((p, i) => (i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1])));
+        path.closePath(); // 닫지 않으면 넓은 빛이 이음매에서 갈라진다
+        return path;
     }
 
-    // 붓선: 양끝이 가늘고, 눕는 방향에 따라 굵기가 조금 달라진다.
-    function ribbon(context, item, map, width, amount) {
+    // 붓선: 양끝이 가늘고, 눕는 방향에 따라 굵기가 조금 달라진다. unit 은 화면 1픽셀의 그림 좌표 크기.
+    function ribbon(item, width, amount, unit) {
         const { line, lengths, total, part } = item;
         const end = total * amount;
         const closed = part.k === 's';
+        const thin = 0.28 * unit;
         const left = [];
         const right = [];
         for (let i = 0; i < line.length; i += 1) {
@@ -323,19 +323,39 @@
             const along = lengths[i] / total;
             const taper = closed ? 0.74 + 0.26 * Math.sin(along * total / 95 + item.distance) : 0.22 + 0.78 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, along))), 0.6);
             const nib = 0.55 + 0.6 * Math.abs((dx * 0.52 + dy * 0.85) / size);
-            const half = Math.max(0.28, width * taper * nib / 2);
-            const x = map.x + line[i][0] * map.k;
-            const y = map.y + line[i][1] * map.k;
+            const half = Math.max(thin, width * taper * nib / 2);
+            const [x, y] = line[i];
             left.push([x - dy / size * half, y + dx / size * half]);
             right.push([x + dy / size * half, y - dx / size * half]);
         }
-        if (left.length < 2) return;
-        context.beginPath();
-        left.forEach((p, i) => (i ? context.lineTo(p[0], p[1]) : context.moveTo(p[0], p[1])));
-        for (let i = right.length - 1; i >= 0; i -= 1) context.lineTo(right[i][0], right[i][1]);
-        context.closePath();
-        context.fill();
+        const path = new Path2D();
+        if (left.length < 2) return path;
+        left.forEach((p, i) => (i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1])));
+        for (let i = right.length - 1; i >= 0; i -= 1) path.lineTo(right[i][0], right[i][1]);
+        path.closePath();
+        return path;
     }
+
+    // 털·비늘·무늬는 가닥이 많아 한 획으로 묶어 둔다
+    function strandPath(strands) {
+        const path = new Path2D();
+        strands.forEach((q) => {
+            path.moveTo(q[0][0], q[0][1]);
+            if (q.length === 3) path.quadraticCurveTo(q[1][0], q[1][1], q[2][0], q[2][1]);
+            else path.bezierCurveTo(q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1]);
+        });
+        return path;
+    }
+
+    // 선의 굵기는 화면에 견준 크기(최소 굵기)를 따르므로 비율이 바뀔 때만 다시 만든다
+    function shapesFor(ready, map, dpr) {
+        if (!ready.shapes) ready.shapes = { faces: [], strands: [], ribbons: [], ghosts: [], ratio: '' };
+        const ratio = (dpr / map.k).toFixed(4);
+        if (ready.shapes.ratio !== ratio) Object.assign(ready.shapes, { ratio, ribbons: [], ghosts: [] });
+        return ready.shapes;
+    }
+
+    const keep = (list, index, make) => list[index] || (list[index] = make());
 
     const pool = [];
     function layer(index, width, height) {
@@ -349,32 +369,43 @@
         return context;
     }
 
+    // 해상도만 다르고 놓인 자리가 같은 그림인지(픽셀을 반올림한 차이는 넘어간다)
+    const viewOf = ({ width, height, map }) => [map.k / width * 1000, map.x / width, map.y / height, height / width, map.a || 0];
+    // 그림 좌표 → 픽셀 변환. a 는 돌린 각도(라디안)로, 거꾸로 선 그림을 바로 세워 볼 때 쓴다.
+    const matrixOf = (map) => {
+        const cos = Math.cos(map.a || 0) * map.k;
+        const sin = Math.sin(map.a || 0) * map.k;
+        return [cos, sin, -sin, cos, map.x, map.y];
+    };
+    const sameView = (a, b) => a.every((value, i) => Math.abs(value - b[i]) < 0.004);
+
     // 면의 빛은 무겁지만 진행 정도에 따라 모양이 변하지 않는다. 한 번 칠해 두고 투명도만 바꾼다.
     let fillCache = null;
-    function fillLayer(figure, ready, options, detail, dpr) {
+    function fillLayer(figure, ready, shapes, options, detail, dpr) {
         const { width, height, map } = options;
-        const key = [width, height, map.k.toFixed(4), map.x.toFixed(1), map.y.toFixed(1), detail, dpr].join('|');
-        if (fillCache && fillCache.figure === figure && fillCache.key === key) return fillCache.canvas;
+        // 해상도만 낮춰 다시 그릴 때는 앞서 칠한 큰 면을 줄여서 쓴다
+        const view = viewOf(options);
+        if (fillCache && fillCache.figure === figure && fillCache.detail === detail && fillCache.canvas.width >= width && sameView(fillCache.view, view)) return fillCache.canvas;
         const fills = layer(1, width, height);
-        ready.parts.forEach((item) => {
+        fills.setTransform(...matrixOf(map));
+        ready.parts.forEach((item, index) => {
             const { part, line } = item;
             if (part.k !== 's' || (part.d || 1) > detail) return;
             const tone = TONES[part.t || 0];
-            pathOf(fills, line, map);
+            const face = keep(shapes.faces, index, () => pathOf(line));
             fills.globalCompositeOperation = 'destination-out';
             fills.fillStyle = '#000';
-            fills.fill();
+            fills.fill(face);
             fills.globalCompositeOperation = 'source-over';
             const level = part.f || 0;
             if (!level) return;
             fills.save();
-            pathOf(fills, line, map);
-            fills.clip();
+            fills.clip(face);
             fills.fillStyle = rgba(MOON, 0.07 * level);
-            fills.fill();
+            fills.fill(face);
             if (part.e === 1) {
                 fills.fillStyle = rgba(MOON, 0.16 * level);
-                fills.fill();
+                fills.fill(face);
             }
             // 가장자리에서 안쪽으로 스미는 빛 → 유리처럼 둥근 부피감.
             // 넓은 빛은 달빛처럼 푸르게, 윤곽 바로 안쪽만 선 색으로 물든다.
@@ -382,29 +413,29 @@
             fills.lineJoin = 'round';
             const widest = Math.min(112, item.span * 0.9);
             for (let i = 0; i < [item.rim, 0, item.rim * 0.69][part.e || 0]; i += 1) {
-                fills.lineWidth = Math.max(1, (widest * Math.pow(1 - i / item.rim, 1.5) + 3) * map.k);
+                fills.lineWidth = Math.max(1 / map.k, widest * Math.pow(1 - i / item.rim, 1.5) + 3);
                 fills.strokeStyle = i < item.rim * 0.69
                     ? rgba(MOON, 0.336 / item.rim * level)
                     : rgba(tone, 0.8 / item.rim * level);
-                fills.stroke();
+                fills.stroke(face);
             }
             if (detail > 1) {
                 item.dust.forEach((d) => {
                     fills.fillStyle = `rgba(226,240,255,${Math.min(1, d[3] * level * 0.75)})`;
-                    const size = Math.max(0.5 * dpr, d[2] * map.k * 1.25);
-                    fills.fillRect(map.x + d[0] * map.k - size / 2, map.y + d[1] * map.k - size / 2, size, size);
+                    const size = Math.max(0.5 * dpr / map.k, d[2] * 1.25);
+                    fills.fillRect(d[0] - size / 2, d[1] - size / 2, size, size);
                 });
             }
             fills.restore();
         });
-        fillCache = { figure, key, canvas: fills.canvas };
+        fillCache = { figure, view, detail, canvas: fills.canvas };
         return fills.canvas;
     }
 
     /*
      * target: 2D 컨텍스트. options:
      *   width, height  실제 픽셀 크기
-     *   map            {k, x, y}  그림 좌표 → 픽셀
+     *   map            {k, x, y, a}  그림 좌표 → 픽셀(a 는 돌린 각도, 없으면 0)
      *   progress       0 이면 희미한 윤곽만, 1 이면 완성. 그 사이는 별에서 선이 자라난다.
      *   detail         1~3, 작은 카드에서는 낮춘다
      *   dpr            선의 최소 굵기를 정할 때 쓴다
@@ -415,90 +446,107 @@
         const detail = options.detail || 3;
         const dpr = options.dpr || 1;
         const ready = prepare(figure);
+        const shapes = shapesFor(ready, map, dpr);
+        const unit = 1 / map.k;
+        const fills = fillLayer(figure, ready, shapes, options, detail, dpr);
         const lines = layer(0, width, height);
-        const fills = fillLayer(figure, ready, options, detail, dpr);
+        lines.setTransform(...matrixOf(map));
         const body = smooth((progress - 0.35) / 0.65);
         const ghost = 1 - smooth(progress / 0.5);
 
-        ready.parts.forEach((item) => {
+        ready.parts.forEach((item, index) => {
             const { part, line } = item;
             const tone = TONES[part.t || 0];
             if ((part.d || 1) > detail) return;
             if (item.strands) {
                 if (body <= 0) return;
                 lines.save();
-                if (item.outline) { pathOf(lines, item.outline, map); lines.clip(); }
-                lines.beginPath();
-                item.strands.forEach((strand) => {
-                    const q = strand.map((c) => [map.x + c[0] * map.k, map.y + c[1] * map.k]);
-                    lines.moveTo(q[0][0], q[0][1]);
-                    if (q.length === 3) lines.quadraticCurveTo(q[1][0], q[1][1], q[2][0], q[2][1]);
-                    else lines.bezierCurveTo(q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1]);
-                });
-                lines.lineWidth = Math.max(part.w * map.k, 0.5 * dpr);
+                if (item.outline) lines.clip(keep(shapes.faces, index, () => pathOf(item.outline)));
+                lines.lineWidth = Math.max(part.w, 0.5 * dpr * unit);
                 lines.strokeStyle = rgba(tone, ((part.d || 1) > 2 ? 0.55 : 0.8) * body);
-                lines.stroke();
+                lines.stroke(keep(shapes.strands, index, () => strandPath(item.strands)));
                 lines.restore();
                 return;
             }
             if (part.k === 's') {
-                pathOf(lines, line, map);
                 lines.globalCompositeOperation = 'destination-out';
                 lines.fillStyle = '#000';
-                lines.fill();
+                lines.fill(keep(shapes.faces, index, () => pathOf(line)));
                 lines.globalCompositeOperation = 'source-over';
             }
             if (!part.w) return;
             const floor = [0, 1.05, 0.7, 0.5][part.d || 1] * dpr;
-            const strokeWidth = Math.max(part.w * map.k, floor);
+            const strokeWidth = Math.max(part.w, floor * unit);
             const alpha = [0, 1, 0.78, 0.5][part.d || 1];
             if (ghost > 0.01 && (part.d || 1) === 1) {
                 lines.fillStyle = rgba(TONES[1], 0.2 * ghost);
-                ribbon(lines, item, map, strokeWidth * 0.8, 1);
+                lines.fill(keep(shapes.ghosts, index, () => ribbon(item, strokeWidth * 0.8, 1, unit)));
             }
             const begin = 0.55 * item.distance / ready.reach + 0.05 * ((part.d || 1) - 1);
             const amount = progress >= 1 ? 1 : smooth((progress - begin) / 0.4);
             if (amount > 0) {
                 lines.fillStyle = rgba(tone, alpha);
-                ribbon(lines, item, map, strokeWidth, amount);
+                lines.fill(amount >= 1
+                    ? keep(shapes.ribbons, index, () => ribbon(item, strokeWidth, 1, unit))
+                    : ribbon(item, strokeWidth, amount, unit));
             }
         });
 
-        // 별 가까이의 선은 더 희고 밝다
+        // 별 가까이의 선은 더 희고 밝다. 별빛은 한 장에 모아 두고 겹친다.
+        lines.setTransform(1, 0, 0, 1, 0, 0);
         if (progress > 0) {
+            const view = viewOf(options);
+            if (!shapes.light || !sameView(shapes.view, view)) {
+                const quarter = document.createElement('canvas');
+                quarter.width = Math.max(1, Math.ceil(width / 4));
+                quarter.height = Math.max(1, Math.ceil(height / 4));
+                const glow = quarter.getContext('2d');
+                glow.scale(quarter.width / width, quarter.height / height);
+                const [cos, sin] = matrixOf(map);
+                figure.stars.forEach((s) => {
+                    const x = map.x + s[0] * cos - s[1] * sin;
+                    const y = map.y + s[0] * sin + s[1] * cos;
+                    const radius = (150 - Math.min(5, s[2]) * 18) * map.k;
+                    const light = glow.createRadialGradient(x, y, 0, x, y, radius);
+                    light.addColorStop(0, 'rgba(255,253,244,0.95)');
+                    light.addColorStop(1, 'rgba(255,253,244,0)');
+                    glow.fillStyle = light;
+                    glow.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+                });
+                shapes.light = quarter;
+                shapes.view = view;
+            }
             lines.globalCompositeOperation = 'source-atop';
-            figure.stars.forEach((s) => {
-                const x = map.x + s[0] * map.k;
-                const y = map.y + s[1] * map.k;
-                const radius = (150 - Math.min(5, s[2]) * 18) * map.k;
-                const light = lines.createRadialGradient(x, y, 0, x, y, radius);
-                light.addColorStop(0, `rgba(255,253,244,${0.95 * progress})`);
-                light.addColorStop(1, 'rgba(255,253,244,0)');
-                lines.fillStyle = light;
-                lines.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-            });
+            lines.globalAlpha = Math.min(1, progress);
+            lines.drawImage(shapes.light, 0, 0, width, height);
+            lines.globalAlpha = 1;
             lines.globalCompositeOperation = 'source-over';
         }
 
         target.save();
         target.setTransform(1, 0, 0, 1, 0, 0);
         target.globalAlpha = 0.5 + 0.5 * body;
-        target.drawImage(fills, 0, 0);
+        target.drawImage(fills, 0, 0, width, height);
         target.globalAlpha = 1;
         // 번지는 빛: 작게 줄였다가 늘린다(사파리도 되는 방법)
         if (progress > 0) {
+            const near = layer(2, Math.max(1, Math.round(width / 4)), Math.max(1, Math.round(height / 4)));
+            const far = layer(3, Math.max(1, Math.round(width / 12)), Math.max(1, Math.round(height / 12)));
+            const [w, h] = [near.canvas.width, near.canvas.height];
+            near.imageSmoothingQuality = 'high';
+            near.drawImage(lines.canvas, 0, 0, w, h);
+            far.imageSmoothingQuality = 'high';
+            far.drawImage(near.canvas, 0, 0, far.canvas.width, far.canvas.height);
+            const glow = layer(4, w, h);
+            glow.globalAlpha = 0.36;
+            glow.drawImage(near.canvas, 0, 0);
+            glow.globalCompositeOperation = 'lighter';
+            glow.globalAlpha = 0.6;
+            glow.imageSmoothingQuality = 'high';
+            glow.drawImage(far.canvas, 0, 0, w, h);
             target.globalCompositeOperation = 'lighter';
-            target.imageSmoothingEnabled = true;
-            target.imageSmoothingQuality = 'high';
-            [[2, 4, 0.36], [3, 12, 0.6]].forEach(([slot, ratio, alpha]) => {
-                const w = Math.max(1, Math.round(width / ratio));
-                const h = Math.max(1, Math.round(height / ratio));
-                const small = layer(slot, w, h);
-                small.imageSmoothingQuality = 'high';
-                small.drawImage(lines.canvas, 0, 0, w, h);
-                target.globalAlpha = alpha * smooth(progress * 1.4);
-                target.drawImage(small.canvas, 0, 0, width, height);
-            });
+            target.globalAlpha = smooth(progress * 1.4);
+            target.drawImage(glow.canvas, 0, 0, width, height);
             target.globalCompositeOperation = 'source-over';
             target.globalAlpha = 1;
         }
@@ -506,12 +554,28 @@
         target.restore();
     }
 
-    // 그림 전체(별 포함)가 상자 안에 들어오는 배치
-    function fit(figure, width, height, padding) {
-        const [x0, y0, x1, y1] = prepare(figure).bounds;
+    // 그림 전체(별 포함)가 상자 안에 들어오는 배치. angle(라디안)을 주면 그만큼 돌려서 놓는다.
+    function fit(figure, width, height, padding, angle) {
+        const ready = prepare(figure);
+        const a = angle || 0;
+        const cos = Math.cos(a);
+        const sin = Math.sin(a);
+        let [x0, y0, x1, y1] = ready.bounds;
+        if (a) {
+            [x0, y0, x1, y1] = [1e9, 1e9, -1e9, -1e9];
+            const grow = (p) => {
+                const x = p[0] * cos - p[1] * sin;
+                const y = p[0] * sin + p[1] * cos;
+                x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+            };
+            figure.stars.forEach(grow);
+            ready.parts.forEach((item) => item.line && item.line.forEach(grow));
+        }
         const pad = padding === undefined ? 0.06 : padding;
         const k = Math.min(width * (1 - pad * 2) / (x1 - x0), height * (1 - pad * 2) / (y1 - y0));
-        return { k, x: width / 2 - (x0 + x1) / 2 * k, y: height / 2 - (y0 + y1) / 2 * k };
+        const map = { k, x: width / 2 - (x0 + x1) / 2 * k, y: height / 2 - (y0 + y1) / 2 * k };
+        if (a) map.a = a;
+        return map;
     }
 
     window.SkyFigure = { draw, fit, prepare, trace, spine, inside };

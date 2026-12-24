@@ -7,7 +7,8 @@
         magnitude: 'skyLimitMag',
         mistakes: 'quizMistakes',
         skyMode: 'skyViewMode',
-        depthHint: 'skyDepthHintSeen'
+        depthHint: 'skyDepthHintSeen',
+        figure: 'skyFigureShown'
     };
 
     const FILTER_LABELS = {
@@ -1430,6 +1431,14 @@
         }
     }
 
+    function readShowFigure() {
+        try {
+            return localStorage.getItem(STORAGE_KEYS.figure) !== '0';
+        } catch (error) {
+            return true;
+        }
+    }
+
     function setHidden(element, hidden) {
         if (!element) return;
         element.classList.toggle('hidden', hidden);
@@ -1475,6 +1484,10 @@
         return;
     }
 
+    const FIGURES = window.SKY_FIGURE_INDEX || { v: '0', e: '0', f: {} };
+    const figureLoads = new Map();
+    const figureRecent = [];
+
     const byAbbr = new Map(atlas.map((item) => [String(item.abbr).toLowerCase(), item]));
     const byEnglish = new Map(atlas.map((item) => [keyFor(item).toLowerCase(), item]));
     const validStorageKeys = new Set(atlas.map(keyFor));
@@ -1494,6 +1507,7 @@
         mistakes: readSet(STORAGE_KEYS.mistakes, validStorageKeys),
         magnitude: readMagnitude(),
         skyMode: readSkyMode(),
+        showFigure: readShowFigure(),
         detailOpenedInternally: false,
         detailReturnHash: '#explore',
         currentRoute: '',
@@ -1544,6 +1558,13 @@
         return svg;
     }
 
+    // 카드 그림은 미리 그려 둔 파일을 쓴다. 못 불러오면 뒤에 깔린 별자리선(SVG)이 그대로 보인다.
+    function cardPictureMarkup(constellation, learned) {
+        if (!figureBox(constellation.abbr)) return '';
+        const source = `./assets/cards/${constellation.abbr}${learned ? '' : '-0'}.webp?v=${FIGURES.v}`;
+        return `<img class="card-picture" src="${escapeHTML(source)}" width="480" height="400" alt="" loading="lazy" decoding="async">`;
+    }
+
     function tagMarkup(text, className) {
         if (!text) return '';
         return `<span class="tag ${escapeHTML(className || '')}">${escapeHTML(text)}</span>`;
@@ -1583,6 +1604,7 @@
                 aria-label="${escapeHTML(names.korean)}, ${escapeHTML(names.english)}${escapeHTML(accessibleStatus)}">
                 <span class="card-map">
                     ${miniSkySVG(constellation)}
+                    ${cardPictureMarkup(constellation, learned)}
                     <span class="card-top">
                         <span class="card-index">${String(index + 1).padStart(2, '0')}</span>
                         <span class="card-status" aria-hidden="true">${learned ? '✓' : ''}${review ? ' ↻' : ''}</span>
@@ -1694,9 +1716,31 @@
         return atlas.find((item) => !state.learned.has(keyFor(item))) || state.featured;
     }
 
+    // 오늘의 별자리만은 등록 전이라도 켜 둔다. 등록하면 어떤 그림이 켜지는지 첫 화면에서 보여 준다.
+    let featuredStage = null;
+    function renderFeaturedPicture() {
+        if (featuredStage) {
+            featuredStage.resize();
+            return;
+        }
+        elements.featuredMap.innerHTML = miniSkySVG(state.featured);
+        if (!figureBox(state.featured.abbr)) return;
+        const canvas = document.createElement('canvas');
+        canvas.className = 'featured-canvas';
+        elements.featuredMap.appendChild(canvas);
+        const stage = createStage(canvas, state.featured, { magnitude: () => 5.1 });
+        featuredStage = stage;
+        loadFigure(state.featured.abbr).then((figure) => {
+            stage.setFigure(figure);
+            return stage.play({ progress: 1 }, 2600);
+        }).catch(() => {
+            // 그림이 없어도 별자리선은 보인다.
+        });
+    }
+
     function renderFeatured() {
         const names = parseName(state.featured);
-        elements.featuredMap.innerHTML = miniSkySVG(state.featured);
+        renderFeaturedPicture();
         elements.featuredName.textContent = names.korean;
         elements.featuredEnglish.textContent = `${names.english.toUpperCase()} · ${state.featured.abbr}`;
         elements.featured.setAttribute('aria-label', `오늘의 별자리 ${names.korean} 열기`);
@@ -1907,7 +1951,7 @@
 
     function cleanupSky() {
         if (!state.sky) return;
-        if (state.sky.raf) cancelAnimationFrame(state.sky.raf);
+        if (state.sky.stage) state.sky.stage.destroy();
         if (state.sky.observer) state.sky.observer.disconnect();
         state.sky.depthToken = (state.sky.depthToken || 0) + 1;
         if (state.sky.depth) state.sky.depth.destroy();
@@ -1915,7 +1959,14 @@
     }
 
     function cleanupQuiz() {
+        closeQuizStage();
         state.quiz = null;
+    }
+
+    function closeQuizStage() {
+        if (!state.quiz || !state.quiz.stage) return;
+        state.quiz.stage.destroy();
+        state.quiz.stage = null;
     }
 
     function cleanupSpeed() {
@@ -2061,7 +2112,9 @@
         const index = atlas.indexOf(constellation);
         const previous = atlas[(index - 1 + atlas.length) % atlas.length];
         const next = atlas[(index + 1) % atlas.length];
-        elements.detailPosition.textContent = `${String(index + 1).padStart(2, '0')} / ${atlas.length}`;
+        elements.detailPosition.innerHTML = `
+            <strong>${escapeHTML(parseName(constellation).korean)}</strong>
+            <span>${String(index + 1).padStart(2, '0')} / ${atlas.length}</span>`;
         elements.prevName.textContent = parseName(previous).korean;
         elements.nextName.textContent = parseName(next).korean;
         renderDetailCopy(constellation);
@@ -2141,95 +2194,356 @@
         return { lines, project, toScreen, scale };
     }
 
-    function drawSky(canvas, constellation) {
-        const cssWidth = Math.max(280, Math.round(canvas.clientWidth || canvas.parentElement.clientWidth || 320));
-        const cssHeight = Math.max(260, Math.round(canvas.clientHeight || 340));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(cssWidth * dpr);
-        canvas.height = Math.round(cssHeight * dpr);
-        const context = canvas.getContext('2d');
-        if (!context) return;
-        context.setTransform(dpr, 0, 0, dpr, 0, 0);
-        context.clearRect(0, 0, cssWidth, cssHeight);
+    // ── 대표 그림(별빛 선화) ─────────────────────────────────────
+    // 그림의 범위와 버전은 assets/figures/index.js 로 먼저 오고, 엔진과 그림 본체는 처음 쓸 때 불러온다.
+    // 그림 좌표는 skyGeometry(별자리, 1000, 1000) 의 화면 좌표와 같다.
+    function figureBox(abbr) {
+        return FIGURES.f[abbr] || null;
+    }
 
-        const background = context.createRadialGradient(cssWidth * 0.48, cssHeight * 0.42, 8, cssWidth * 0.5, cssHeight * 0.5, Math.max(cssWidth, cssHeight) * 0.75);
-        background.addColorStop(0, 'rgba(45, 67, 108, 0.36)');
-        background.addColorStop(0.55, 'rgba(12, 24, 48, 0.42)');
-        background.addColorStop(1, 'rgba(3, 8, 20, 0.92)');
-        context.fillStyle = background;
-        context.fillRect(0, 0, cssWidth, cssHeight);
+    function loadOnce(key, source) {
+        if (!figureLoads.has(key)) {
+            figureLoads.set(key, loadScriptOnce(source).catch((error) => {
+                figureLoads.delete(key);
+                throw error;
+            }));
+        }
+        return figureLoads.get(key);
+    }
 
-        const geometry = skyGeometry(constellation, cssWidth, cssHeight);
-        if (!geometry) return;
-        const visibleStars = [];
-        SKY_STARS.forEach((star) => {
-            if (star[2] > state.magnitude) return;
-            const projected = geometry.project(star[0], star[1]);
-            if (!projected) return;
-            const screen = geometry.toScreen(projected);
-            if (screen[0] < -12 || screen[0] > cssWidth + 12 || screen[1] < -12 || screen[1] > cssHeight + 12) return;
-            visibleStars.push({ x: screen[0], y: screen[1], magnitude: star[2], bv: star[3] });
-        });
-
-        visibleStars.forEach((star) => {
-            const radius = Math.max(0.65, 0.6 + (state.magnitude - star.magnitude) * 0.46);
-            if (radius > 1.55) {
-                const halo = context.createRadialGradient(star.x, star.y, 0, star.x, star.y, radius * 4);
-                halo.addColorStop(0, 'rgba(216, 232, 255, 0.55)');
-                halo.addColorStop(1, 'rgba(216, 232, 255, 0)');
-                context.fillStyle = halo;
-                context.beginPath();
-                context.arc(star.x, star.y, radius * 4, 0, Math.PI * 2);
-                context.fill();
+    function loadFigure(abbr) {
+        if (!figureBox(abbr)) return Promise.reject(new Error(abbr));
+        return Promise.all([
+            loadOnce('engine', `./figures.js?v=${FIGURES.e}`),
+            loadOnce(abbr, `./assets/figures/${abbr}.js?v=${FIGURES.v}`)
+        ]).then(() => {
+            const figure = window.SkyFigure && window.SKY_FIGURES && window.SKY_FIGURES[abbr];
+            if (!figure) throw new Error(abbr);
+            // 펼쳐 둔 곡선은 최근 여섯 장만 남긴다. 88장을 모두 넘겨 봐도 메모리가 늘지 않게.
+            const seen = figureRecent.indexOf(abbr);
+            if (seen >= 0) figureRecent.splice(seen, 1);
+            figureRecent.push(abbr);
+            if (figureRecent.length > 6) {
+                const old = window.SKY_FIGURES[figureRecent.shift()];
+                if (old) delete old.ready;
             }
-            context.fillStyle = colorForBV(star.bv);
-            context.globalAlpha = Math.max(0.54, Math.min(1, 1.08 - (star.magnitude * 0.07)));
-            context.beginPath();
-            context.arc(star.x, star.y, radius, 0, Math.PI * 2);
-            context.fill();
+            return figure;
         });
-        context.globalAlpha = 1;
+    }
 
-        context.strokeStyle = 'rgba(117, 211, 239, 0.82)';
-        context.lineWidth = 1.35;
-        context.lineJoin = 'round';
-        context.lineCap = 'round';
-        context.shadowColor = 'rgba(72, 188, 226, 0.5)';
-        context.shadowBlur = 8;
-        geometry.lines.forEach((line) => {
-            context.beginPath();
-            let started = false;
-            line.forEach((point) => {
-                const projected = geometry.project(point[0], point[1]);
-                if (!projected) {
-                    started = false;
-                    return;
+    // 성도 좌표(1000×1000) → 화면. 그림이 있으면 그림이 다 들어오게, 없으면 별자리선에 맞춰 잡는다.
+    function chartFrame(constellation, unit, width, height) {
+        const box = figureBox(constellation.abbr);
+        if (box) {
+            const room = 0.89;
+            const k = Math.min(width * room / (box[2] - box[0]), height * room / (box[3] - box[1]));
+            return { k, x: width / 2 - (box[0] + box[2]) / 2 * k, y: height / 2 - (box[1] + box[3]) / 2 * k };
+        }
+        const k = skyGeometry(constellation, width, height).scale / unit.scale;
+        return { k, x: width / 2 - 500 * k, y: height / 2 - 500 * k };
+    }
+
+    /*
+     * 성도 한 장. 아래에서부터 밤하늘과 별, 대표 그림, 별자리선 순서로 겹친다.
+     *   progress  그림이 켜진 정도(0 희미한 윤곽 ~ 1 완성)
+     *   shown     그림 층의 진하기(0 이면 숨김)
+     *   wire      별자리선의 진하기(퀴즈에서 답을 고르기 전에는 0)
+     */
+    function createStage(canvas, constellation, options) {
+        const settings = { magnitude: () => state.magnitude, minWidth: 120, minHeight: 80, shown: 1, wire: 1, ...options };
+        const context = canvas.getContext('2d');
+        const unit = skyGeometry(constellation, 1000, 1000);
+        const base = document.createElement('canvas');
+        const layer = document.createElement('canvas');
+        const wireLayer = document.createElement('canvas');
+        const dotLayer = document.createElement('canvas');
+        const place = (point) => {
+            const projected = unit && unit.project(point[0], point[1]);
+            return projected ? unit.toScreen(projected) : null;
+        };
+        const field = unit ? SKY_STARS.map((star) => {
+            const spot = place(star);
+            return spot && Math.abs(spot[0] - 500) < 2800 && Math.abs(spot[1] - 500) < 1800
+                ? { x: spot[0], y: spot[1], magnitude: star[2], bv: star[3] }
+                : null;
+        }).filter(Boolean) : [];
+        const wires = unit ? unit.lines.map((line) => line.map(place).filter(Boolean)) : [];
+        const stage = { progress: 0, shown: settings.shown, wire: settings.wire, figure: null, map: null, angle: 0 };
+        let width = 0;
+        let height = 0;
+        let dpr = 1;
+        let sharp = 1; // 느린 기기에서 움직이는 동안에만 그림 층의 해상도를 낮춘다
+        let drawn = '';
+        let frame = 0;
+        let alive = true;
+
+        const spotOn = (map, x, y) => {
+            const cos = Math.cos(map.a || 0) * map.k;
+            const sin = Math.sin(map.a || 0) * map.k;
+            return [map.x + x * cos - y * sin, map.y + x * sin + y * cos];
+        };
+        const frameAt = (angle) => (angle && stage.figure
+            ? window.SkyFigure.fit(stage.figure, width, height, 0.055, angle)
+            : chartFrame(constellation, unit, width, height));
+
+        function paintBase() {
+            base.width = canvas.width;
+            base.height = canvas.height;
+            const sky = base.getContext('2d');
+            sky.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const glow = sky.createRadialGradient(width * 0.48, height * 0.42, 8, width * 0.5, height * 0.5, Math.max(width, height) * 0.75);
+            glow.addColorStop(0, '#12213f');
+            glow.addColorStop(0.55, '#0a162b');
+            glow.addColorStop(1, '#040a16');
+            sky.fillStyle = glow;
+            sky.fillRect(0, 0, width, height);
+            const limit = settings.magnitude();
+            field.forEach((star) => {
+                if (star.magnitude > limit) return;
+                const [x, y] = spotOn(stage.map, star.x, star.y);
+                if (x < -12 || x > width + 12 || y < -12 || y > height + 12) return;
+                const radius = Math.max(0.65, 0.6 + (limit - star.magnitude) * 0.46);
+                if (radius > 1.55) {
+                    const halo = sky.createRadialGradient(x, y, 0, x, y, radius * 4);
+                    halo.addColorStop(0, 'rgba(216, 232, 255, 0.55)');
+                    halo.addColorStop(1, 'rgba(216, 232, 255, 0)');
+                    sky.globalAlpha = 1;
+                    sky.fillStyle = halo;
+                    sky.beginPath();
+                    sky.arc(x, y, radius * 4, 0, Math.PI * 2);
+                    sky.fill();
                 }
-                const screen = geometry.toScreen(projected);
-                if (!started) {
-                    context.moveTo(screen[0], screen[1]);
-                    started = true;
-                } else {
-                    context.lineTo(screen[0], screen[1]);
-                }
+                sky.fillStyle = colorForBV(star.bv);
+                sky.globalAlpha = Math.max(0.54, Math.min(1, 1.08 - (star.magnitude * 0.07)));
+                sky.beginPath();
+                sky.arc(x, y, radius, 0, Math.PI * 2);
+                sky.fill();
             });
-            context.stroke();
-        });
-        context.shadowBlur = 0;
+        }
 
-        const constellationPoints = geometry.lines.flat();
-        constellationPoints.forEach((point) => {
-            const projected = geometry.project(point[0], point[1]);
-            if (!projected) return;
-            const screen = geometry.toScreen(projected);
-            context.fillStyle = '#f8fbff';
-            context.shadowColor = 'rgba(159, 221, 255, 0.9)';
-            context.shadowBlur = 9;
-            context.beginPath();
-            context.arc(screen[0], screen[1], 2.25, 0, Math.PI * 2);
-            context.fill();
-        });
-        context.shadowBlur = 0;
+        // 별자리선과 별은 번지는 빛이 있어 매번 그리면 무겁다. 한 번 그려 두고 진하기만 바꾼다.
+        function paintWires() {
+            [wireLayer, dotLayer].forEach((target) => {
+                target.width = canvas.width;
+                target.height = canvas.height;
+            });
+            const at = (point) => spotOn(stage.map, point[0], point[1]);
+            const wire = wireLayer.getContext('2d');
+            wire.setTransform(dpr, 0, 0, dpr, 0, 0);
+            wire.strokeStyle = 'rgba(117, 211, 239, 0.86)';
+            wire.lineWidth = 1.35;
+            wire.lineJoin = 'round';
+            wire.lineCap = 'round';
+            wire.shadowColor = 'rgba(72, 188, 226, 0.5)';
+            wire.shadowBlur = 8;
+            wires.forEach((line) => {
+                wire.beginPath();
+                line.forEach((point, index) => wire[index ? 'lineTo' : 'moveTo'](...at(point)));
+                wire.stroke();
+            });
+            const dot = dotLayer.getContext('2d');
+            dot.setTransform(dpr, 0, 0, dpr, 0, 0);
+            dot.fillStyle = '#f8fbff';
+            dot.shadowColor = 'rgba(159, 221, 255, 0.9)';
+            dot.shadowBlur = 9;
+            wires.flat().forEach((point) => {
+                dot.beginPath();
+                dot.arc(...at(point), 2.4, 0, Math.PI * 2);
+                dot.fill();
+            });
+        }
+
+        function paintFigure() {
+            const w = Math.round(canvas.width * sharp);
+            const h = Math.round(canvas.height * sharp);
+            const token = `${w}x${h}|${stage.progress}`;
+            if (drawn === token) return;
+            drawn = token;
+            if (layer.width !== w || layer.height !== h) {
+                layer.width = w;
+                layer.height = h;
+            }
+            const target = layer.getContext('2d');
+            target.setTransform(1, 0, 0, 1, 0, 0);
+            target.clearRect(0, 0, w, h);
+            const size = dpr * sharp;
+            window.SkyFigure.draw(target, stage.figure, {
+                width: w,
+                height: h,
+                map: { k: stage.map.k * size, x: stage.map.x * size, y: stage.map.y * size, a: stage.map.a || 0 },
+                progress: stage.progress,
+                detail: width < 260 ? 2 : 3,
+                dpr: size
+            });
+        }
+
+        function render() {
+            if (!alive || !context || !stage.map) return;
+            context.setTransform(1, 0, 0, 1, 0, 0);
+            context.globalAlpha = 1;
+            context.drawImage(base, 0, 0);
+            if (stage.figure && stage.shown > 0.01) {
+                paintFigure();
+                context.globalAlpha = stage.shown;
+                context.drawImage(layer, 0, 0, canvas.width, canvas.height);
+            }
+            if (stage.wire > 0.01) {
+                // 그림이 켜지면 별자리선은 한발 물러난다
+                const lit = stage.figure ? stage.progress * stage.shown : 0;
+                context.globalAlpha = stage.wire * (1 - 0.56 * lit);
+                context.drawImage(wireLayer, 0, 0);
+                context.globalAlpha = stage.wire;
+                context.drawImage(dotLayer, 0, 0);
+            }
+            context.globalAlpha = 1;
+        }
+
+        stage.resize = () => {
+            if (!alive || !unit) return;
+            const box = canvas.parentElement || canvas;
+            const nextWidth = Math.max(settings.minWidth, Math.round(canvas.clientWidth || box.clientWidth || 320));
+            const nextHeight = Math.max(settings.minHeight, Math.round(canvas.clientHeight || box.clientHeight || 300));
+            const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+            if (stage.map && nextWidth === width && nextHeight === height && nextDpr === dpr) return;
+            width = nextWidth;
+            height = nextHeight;
+            dpr = nextDpr;
+            canvas.width = Math.round(width * dpr);
+            canvas.height = Math.round(height * dpr);
+            drawn = '';
+            stage.map = frameAt(stage.angle);
+            paintBase();
+            paintWires();
+            render();
+        };
+
+        // 성도를 통째로 돌린다(하늘에서 거꾸로 선 그림을 바로 세워 볼 때). 도는 동안에는 그려 둔 그림을 돌려 쓴다.
+        stage.rotate = (angle, duration) => {
+            if (!stage.map || !stage.figure) return Promise.resolve();
+            cancelAnimationFrame(frame);
+            const from = stage.map;
+            const to = frameAt(angle);
+            const turn = (to.a || 0) - (from.a || 0);
+            const settle = () => {
+                stage.angle = angle;
+                stage.map = to;
+                drawn = '';
+                paintBase();
+                paintWires();
+                render();
+            };
+            if (!duration || prefersReducedMotion()) {
+                settle();
+                return Promise.resolve();
+            }
+            const centre = [500, 500];
+            const start = spotOn(from, ...centre);
+            const goal = spotOn(to, ...centre);
+            return new Promise((resolve) => {
+                let began = 0;
+                const step = (now) => {
+                    if (!alive) return;
+                    if (!began) began = now;
+                    const ratio = Math.min(1, (now - began) / duration);
+                    if (ratio >= 1) {
+                        settle();
+                        resolve();
+                        return;
+                    }
+                    const ease = ratio * ratio * (3 - 2 * ratio);
+                    const k = from.k + (to.k - from.k) * ease;
+                    const mid = { k, a: (from.a || 0) + turn * ease, x: 0, y: 0 };
+                    const off = spotOn(mid, ...centre);
+                    mid.x = start[0] + (goal[0] - start[0]) * ease - off[0];
+                    mid.y = start[1] + (goal[1] - start[1]) * ease - off[1];
+                    stage.map = mid;
+                    paintBase();
+                    context.setTransform(1, 0, 0, 1, 0, 0);
+                    context.globalAlpha = 1;
+                    context.drawImage(base, 0, 0);
+                    // 처음 놓인 그림 층 → 지금 자리로 옮기는 변환
+                    const spin = turn * ease;
+                    const grow = k / from.k;
+                    const cos = Math.cos(spin) * grow;
+                    const sin = Math.sin(spin) * grow;
+                    const x0 = start[0] * dpr;
+                    const y0 = start[1] * dpr;
+                    const x1 = (start[0] + (goal[0] - start[0]) * ease) * dpr;
+                    const y1 = (start[1] + (goal[1] - start[1]) * ease) * dpr;
+                    context.setTransform(cos, sin, -sin, cos, x1 - x0 * cos + y0 * sin, y1 - x0 * sin - y0 * cos);
+                    context.globalAlpha = stage.shown;
+                    context.drawImage(layer, 0, 0, canvas.width, canvas.height);
+                    context.globalAlpha = stage.wire * (1 - 0.56 * stage.progress * stage.shown);
+                    context.drawImage(wireLayer, 0, 0);
+                    context.globalAlpha = stage.wire;
+                    context.drawImage(dotLayer, 0, 0);
+                    context.globalAlpha = 1;
+                    frame = requestAnimationFrame(step);
+                };
+                frame = requestAnimationFrame(step);
+            });
+        };
+
+        // 별의 밝기 한계가 바뀌었을 때
+        stage.refresh = () => {
+            if (!stage.map) return;
+            paintBase();
+            render();
+        };
+
+        stage.setFigure = (figure) => {
+            stage.figure = figure;
+            drawn = '';
+            render();
+        };
+
+        // 별 하나가 화면(CSS 픽셀)의 어디에 있는지
+        stage.spot = (star) => spotOn(stage.map, star[0], star[1]);
+
+        // 목표 값까지 움직인다. 움직임 줄이기 설정이면 바로 그 상태가 된다.
+        stage.play = (target, duration) => {
+            cancelAnimationFrame(frame);
+            const names = Object.keys(target);
+            const from = names.map((name) => stage[name]);
+            const finish = () => {
+                sharp = 1;
+                names.forEach((name) => { stage[name] = target[name]; });
+                render();
+            };
+            if (!duration || prefersReducedMotion()) {
+                finish();
+                return Promise.resolve();
+            }
+            return new Promise((resolve) => {
+                let began = 0;
+                let count = 0;
+                const step = (now) => {
+                    if (!alive) return;
+                    if (!began) began = now;
+                    count += 1;
+                    if (count === 5 && now - began > 4 * 34) sharp = 0.6;
+                    const ratio = Math.min(1, (now - began) / duration);
+                    if (ratio >= 1) {
+                        finish();
+                        resolve();
+                        return;
+                    }
+                    names.forEach((name, index) => { stage[name] = from[index] + (target[name] - from[index]) * ratio; });
+                    render();
+                    frame = requestAnimationFrame(step);
+                };
+                frame = requestAnimationFrame(step);
+            });
+        };
+
+        stage.destroy = () => {
+            alive = false;
+            cancelAnimationFrame(frame);
+            [base, layer, wireLayer, dotLayer].forEach((used) => { used.width = 0; });
+        };
+
+        stage.resize();
+        return stage;
     }
 
     function magnitudeLabel() {
@@ -2357,6 +2671,7 @@
             block.dataset.skyMode = mode;
             modeButtons.forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
             title.textContent = mode === '3d' ? '실제 거리로 본 하늘' : '지구에서 본 하늘';
+            hideStarTag(sky);
             setHidden(controls2D, mode === '3d');
             setHidden(panel, mode !== '3d');
         };
@@ -2375,6 +2690,7 @@
             markMode('2d');
             requestAnimationFrame(draw);
         };
+        sky.enter2D = enter2D;
 
         const fallback = (message) => {
             if (state.sky !== sky) return;
@@ -2461,50 +2777,175 @@
         if (state.skyMode === '3d') enter3D();
     }
 
+    // ── 성도 아래의 그림 칸: 등록 전에는 켜는 단추, 등록한 뒤에는 별이 놓인 자리 ──
+    // 북쪽을 위로 두면 거꾸로 서거나 눕는 그림이 있다. 바로 세웠을 때는 북쪽이 어디인지 알려 준다.
+    function figureTurnText(turn, upright) {
+        const angle = Math.abs(turn || 0);
+        if (angle < 45) return '';
+        if (upright) {
+            const side = ['위', '오른쪽 위', '오른쪽', '오른쪽 아래', '아래', '왼쪽 아래', '왼쪽', '왼쪽 위'][((Math.round(-turn / 45) % 8) + 8) % 8];
+            return `그림을 바로 세웠어요. 지금은 북쪽이 ${side}예요.`.replace('쪽예요', '쪽이에요');
+        }
+        return angle >= 135 ? '북쪽을 위로 둔 성도라서 그림이 거꾸로 서 있어요.' : '북쪽을 위로 둔 성도라서 그림이 누워 있어요.';
+    }
+
+    function renderFigurePanel(fresh) {
+        const sky = state.sky;
+        const panel = sky && sky.panel;
+        if (!panel) return;
+        const learned = state.learned.has(keyFor(sky.constellation));
+        const figure = sky.stage.figure;
+        const upright = sky.stage.angle !== 0;
+        const turn = figureTurnText(figureBox(sky.constellation.abbr)[4], upright);
+        const turnMarkup = turn ? `
+            <div class="figure-turn">
+                <p>${escapeHTML(turn)}</p>
+                <button type="button" class="figure-spin" aria-pressed="${upright}"${figure ? '' : ' disabled'}>${upright ? '하늘 방향으로' : '바로 세워 보기'}</button>
+            </div>` : '';
+        panel.classList.toggle('is-fresh', Boolean(fresh));
+        hideStarTag(sky);
+        if (!learned) {
+            panel.innerHTML = `
+                ${turnMarkup}
+                <div class="figure-cta">
+                    <p><strong>그림이 아직 흐릿해요</strong><span>등록하면 별에서 빛이 이어져 그림이 켜져요.</span></p>
+                    <button class="primary-button figure-light" type="button">등록하고 그림 켜기</button>
+                </div>`;
+            return;
+        }
+        const notes = figure ? figure.notes : [];
+        panel.innerHTML = `
+            ${turnMarkup}
+            ${notes.length ? `
+                <p class="figure-title">별이 놓인 자리</p>
+                <ul class="figure-notes">
+                    ${notes.map(([star, text, name], index) => `
+                        <li style="--order:${index}"><button type="button" class="figure-note" data-star="${Number(star)}">
+                            ${name ? `<strong>${escapeHTML(name)}</strong>` : ''}<span>${escapeHTML(text)}</span>
+                        </button></li>`).join('')}
+                </ul>` : ''}`;
+        setHidden(panel, !notes.length && !turn);
+    }
+
+    function hideStarTag(sky) {
+        setHidden(sky.tag, true);
+        if (sky.panel) sky.panel.querySelectorAll('.figure-note.is-on').forEach((item) => item.classList.remove('is-on'));
+    }
+
+    // 목록에서 고른 별을 성도 위에서 짚어 준다
+    function showStarTag(sky, button) {
+        const figure = sky.stage.figure;
+        const star = figure && figure.stars[Number(button.dataset.star)];
+        if (!star || sky.mode === '3d') return;
+        hideStarTag(sky);
+        button.classList.add('is-on');
+        const [x, y] = sky.stage.spot(star);
+        const wide = sky.wrap.clientWidth;
+        sky.tag.style.left = `${x}px`;
+        sky.tag.style.top = `${y}px`;
+        sky.tag.dataset.side = x > wide * 0.72 ? 'left' : (x < wide * 0.28 ? 'right' : 'middle');
+        sky.tag.innerHTML = `<b>${escapeHTML(button.querySelector('span').textContent)}</b>`;
+        setHidden(sky.tag, false);
+    }
+
+    function setFigureShown(shown, quiet) {
+        state.showFigure = shown;
+        try {
+            localStorage.setItem(STORAGE_KEYS.figure, shown ? '1' : '0');
+        } catch (error) {
+            // 이번 화면에서만 기억한다.
+        }
+        const sky = state.sky;
+        if (!sky) return;
+        if (sky.figureToggle) sky.figureToggle.setAttribute('aria-pressed', String(shown));
+        if (!quiet) sky.stage.play({ shown: shown ? 1 : 0 }, 320);
+    }
+
+    function spinCurrentFigure() {
+        const sky = state.sky;
+        if (!sky || !sky.stage.figure) return;
+        hideStarTag(sky);
+        const turn = figureBox(sky.constellation.abbr)[4] || 0;
+        const upright = sky.stage.angle === 0;
+        const button = sky.panel.querySelector('.figure-spin');
+        button.textContent = upright ? '하늘 방향으로' : '바로 세워 보기';
+        button.setAttribute('aria-pressed', String(upright));
+        sky.panel.querySelector('.figure-turn p').textContent = figureTurnText(turn, upright);
+        sky.stage.rotate(upright ? -turn * Math.PI / 180 : 0, 900);
+    }
+
+    // 등록하면 별에서 빛이 자라나 그림이 켜지고, 해제하면 다시 윤곽만 남는다.
+    function lightCurrentFigure(lit) {
+        const sky = state.sky;
+        if (!sky || !sky.panel) return;
+        renderFigurePanel(lit);
+        if (!sky.stage.figure) return;
+        if (!lit) {
+            sky.stage.play({ progress: 0 }, 700);
+            return;
+        }
+        if (sky.mode === '3d' && sky.enter2D) sky.enter2D();
+        if (!state.showFigure) setFigureShown(true, true);
+        const view = elements.app.getBoundingClientRect();
+        const chart = sky.wrap.getBoundingClientRect();
+        if (chart.top < view.top || chart.bottom > view.bottom) {
+            scrollAppToElement(sky.block, prefersReducedMotion() ? 'auto' : 'smooth');
+        }
+        sky.stage.play({ progress: 1, shown: 1 }, 3000);
+    }
+
     function renderSky(constellation) {
         cleanupSky();
         const canDepth = depthSupported();
+        const hasFigure = Boolean(figureBox(constellation.abbr));
+        const korean = parseName(constellation).korean;
         elements.imageContainer.innerHTML = `
-            <section class="sky-block" data-sky-mode="2d" aria-label="${escapeHTML(parseName(constellation).korean)} 실제 성도">
+            <section class="sky-block" data-sky-mode="2d" aria-label="${escapeHTML(korean)} 실제 성도">
                 ${canDepth ? skyHeadMarkup() : ''}
                 <div class="sky-chart-wrap">
-                    <canvas class="sky-chart" role="img" aria-label="${escapeHTML(parseName(constellation).korean)}의 실제 별 배치"></canvas>
+                    <canvas class="sky-chart" role="img" aria-label="${escapeHTML(korean)}의 실제 별 배치"></canvas>
+                    <span class="star-tag hidden" aria-hidden="true"></span>
                 </div>
-                <div class="sky-controls">
+                <div class="sky-controls${hasFigure ? ' has-figure' : ''}">
                     <label class="sky-mag-label" for="sky-magnitude">보이는 별 <b>${escapeHTML(magnitudeLabel())}</b></label>
                     <input id="sky-magnitude" class="sky-slider" type="range" min="3.5" max="5.5" step="0.1" value="${state.magnitude}" aria-label="성도에 표시할 별의 밝기 한계" aria-valuetext="${escapeHTML(magnitudeLabel())}">
+                    ${hasFigure ? `<button type="button" class="figure-toggle" aria-pressed="${state.showFigure}">그림</button>` : ''}
                 </div>
+                ${hasFigure ? '<div class="figure-panel"></div>' : ''}
                 ${canDepth ? depthPanelMarkup() : ''}
                 <p class="sky-legend">실측 항성 위치와 IAU 별자리 이음선을 바탕으로 그린 성도입니다. 슬라이더로 관측 환경을 바꿔보세요.</p>
             </section>
         `;
         const block = elements.imageContainer.querySelector('.sky-block');
-        const canvas = elements.imageContainer.querySelector('.sky-chart');
-        const slider = elements.imageContainer.querySelector('.sky-slider');
-        const label = elements.imageContainer.querySelector('.sky-mag-label b');
-        const draw = () => {
-            if (state.sky && state.sky.mode === '3d') return;
-            drawSky(canvas, constellation);
-        };
-        state.sky = {
+        const wrap = block.querySelector('.sky-chart-wrap');
+        const canvas = block.querySelector('.sky-chart');
+        const slider = block.querySelector('.sky-slider');
+        const label = block.querySelector('.sky-mag-label b');
+        const sky = {
+            block,
+            wrap,
             canvas,
             constellation,
+            stage: createStage(canvas, constellation, { minWidth: 280, minHeight: 260, shown: state.showFigure ? 1 : 0 }),
+            panel: block.querySelector('.figure-panel'),
+            tag: block.querySelector('.star-tag'),
+            figureToggle: block.querySelector('.figure-toggle'),
             observer: null,
-            raf: requestAnimationFrame(draw),
             mode: '2d',
+            enter2D: null,
             depth: null,
             depthToken: 0
         };
+        state.sky = sky;
+        const draw = () => {
+            if (state.sky !== sky || sky.mode === '3d') return;
+            hideStarTag(sky);
+            sky.stage.resize();
+        };
 
         if (typeof ResizeObserver === 'function') {
-            let previousWidth = 0;
-            state.sky.observer = new ResizeObserver((entries) => {
-                const width = Math.round(entries[0].contentRect.width);
-                if (width === previousWidth) return;
-                previousWidth = width;
-                requestAnimationFrame(draw);
-            });
-            state.sky.observer.observe(canvas.parentElement);
+            sky.observer = new ResizeObserver(() => requestAnimationFrame(draw));
+            sky.observer.observe(wrap);
         }
 
         slider.addEventListener('input', () => {
@@ -2516,8 +2957,40 @@
             } catch (error) {
                 // Keep the in-memory setting.
             }
-            draw();
+            sky.stage.refresh();
         });
+
+        if (hasFigure) {
+            renderFigurePanel(false);
+            sky.figureToggle.addEventListener('click', () => setFigureShown(!state.showFigure));
+            sky.panel.addEventListener('click', (event) => {
+                if (event.target.closest('.figure-light')) {
+                    toggleCurrentConstellation();
+                    return;
+                }
+                if (event.target.closest('.figure-spin')) {
+                    spinCurrentFigure();
+                    return;
+                }
+                const note = event.target.closest('.figure-note');
+                if (!note) return;
+                if (note.classList.contains('is-on')) hideStarTag(sky);
+                else showStarTag(sky, note);
+            });
+            loadFigure(constellation.abbr).then((figure) => {
+                if (state.sky !== sky) return;
+                const learned = state.learned.has(keyFor(constellation));
+                canvas.setAttribute('aria-label', `${korean}의 실제 별 배치와 대표 그림. ${figure.alt}`);
+                sky.stage.setFigure(figure);
+                renderFigurePanel(false);
+                if (learned) sky.stage.play({ progress: 1 }, 1700);
+            }).catch(() => {
+                // 그림을 못 불러와도 성도는 그대로 쓸 수 있다.
+                if (state.sky !== sky) return;
+                setHidden(sky.panel, true);
+                setHidden(sky.figureToggle, true);
+            });
+        }
 
         if (canDepth) wireDepth(constellation, block, draw);
     }
@@ -2531,6 +3004,7 @@
         writeSet(STORAGE_KEYS.learned, state.learned);
         updateDetailActions(state.current);
         updateProgress();
+        lightCurrentFigure(!wasLearned);
         showToast(wasLearned
             ? `${parseName(state.current).korean}를 나의 별자리에서 해제했어요`
             : `${parseName(state.current).korean}를 나의 별자리에 등록했어요`);
@@ -2554,9 +3028,41 @@
         return shuffled([target, ...others]);
     }
 
+    // 단서 속의 정답 이름을 가린다. 한 글자 이름은 낱말로 쓰인 곳만 가린다("모양"의 양은 그대로).
+    function maskName(text, constellation) {
+        const names = parseName(constellation);
+        const letters = names.korean.replace(/자리$/, '').replace(/\s/g, '').split('');
+        const korean = letters.length > 1
+            ? new RegExp(`(^|.)${letters.join('\\s*')}`, 'g')
+            : new RegExp(`(^|[^가-힣])${letters[0]}(?=[의을를이가은는과와로]|으로|자리|[\\s,.]|$)`, 'g');
+        return String(text || '')
+            .replace(korean, '$1○○○')
+            .replace(new RegExp(names.english.split(' ')[0], 'gi'), '○○○');
+    }
+
+    // 이름을 가리면 다른 별자리와 구별되지 않는 설명("…를 기념하여 만들었습니다")은 설명 문제로 내지 않는다
+    const PLAIN_DESCRIPTIONS = new Set(['Ant', 'Cae', 'Cha', 'Cir', 'Gru', 'Mic', 'Pav', 'Phe', 'Scl', 'Tel']);
+
+    // 단서만 읽어도 정답이 드러나는지: "사자 → 사자자리", "α Antliae → Antlia"
+    function givesAway(target, type, clue) {
+        const names = parseName(target);
+        if (type === 'description') return PLAIN_DESCRIPTIONS.has(target.abbr);
+        if (type === 'star' || type === 'reverseStar') return clue.toLowerCase().includes(names.english.toLowerCase().slice(0, 4));
+        if (type !== 'meaning') return false;
+        const name = names.korean.replace(/\s|자리$/g, '');
+        const shared = name.split('').filter((letter) => clue.includes(letter)).length;
+        return shared / name.length >= 0.6;
+    }
+
     function quizPrompt(target, type) {
         const names = parseName(target);
         switch (type) {
+            case 'shape':
+                return {
+                    kicker: '별자리 모양',
+                    prompt: '별을 이은 이 모양은 어느 별자리일까요?',
+                    clue: ''
+                };
             case 'star':
                 return {
                     kicker: '대표 별',
@@ -2579,7 +3085,7 @@
                 return {
                     kicker: '주요 천체',
                     prompt: '이 천체들을 품은 별자리는?',
-                    clue: target.deep
+                    clue: maskName(target.deep, target)
                 };
             case 'reverseStar':
                 return {
@@ -2589,9 +3095,9 @@
                 };
             default:
                 return {
-                    kicker: names.english.toUpperCase(),
+                    kicker: '별자리 설명',
                     prompt: '설명에 해당하는 별자리는?',
-                    clue: target.description
+                    clue: maskName(target.description, target)
                 };
         }
     }
@@ -2605,15 +3111,23 @@
         return '';
     }
 
+    // 별 두세 개짜리 별자리는 선만 보고 가려낼 수 없어 모양 문제로 내지 않는다
+    function hasTellingShape(target) {
+        const stars = new Set((SKY_LINES[target.abbr] || []).flat().map((point) => point.join(':')));
+        return stars.size >= 5;
+    }
+
     function hasUniqueClue(target, type) {
+        if (type === 'shape') return hasTellingShape(target);
         const field = clueField(type);
         const clue = field ? String(target[field] || '').trim() : '';
         if (!clue) return false;
+        if (givesAway(target, type, clue)) return false;
         return atlas.filter((item) => String(item[field] || '').trim() === clue).length === 1;
     }
 
     function createQuizQuestions(count) {
-        const types = ['description', 'description', 'star', 'abbr', 'meaning', 'reverseStar'];
+        const types = ['shape', 'shape', 'description', 'description', 'star', 'abbr', 'meaning', 'reverseStar'];
         return shuffled(atlas).slice(0, count).map((target) => {
             const eligibleTypes = types.filter((type) => hasUniqueClue(target, type));
             const type = eligibleTypes[Math.floor(Math.random() * eligibleTypes.length)] || 'abbr';
@@ -2622,6 +3136,7 @@
     }
 
     function startQuiz() {
+        closeQuizStage();
         state.quiz = {
             questions: createQuizQuestions(QUIZ_ROUNDS),
             index: 0,
@@ -2659,19 +3174,49 @@
         const question = quiz.questions[quiz.index];
         const prompt = quizPrompt(question.target, question.type);
         quiz.answered = false;
+        closeQuizStage();
         elements.quizRound.textContent = String(quiz.index + 1);
         elements.quizScore.textContent = `${quiz.score}점`;
         elements.quizProgress.style.width = `${(quiz.index / quiz.questions.length) * 100}%`;
         elements.quizQuestion.innerHTML = `
+            <div class="question-stage" aria-hidden="true"><canvas></canvas></div>
             <p class="question-kicker">${escapeHTML(prompt.kicker)}</p>
             <h2>${escapeHTML(prompt.prompt)}</h2>
-            <p class="question-clue">${escapeHTML(prompt.clue)}</p>
+            ${prompt.clue ? `<p class="question-clue">${escapeHTML(prompt.clue)}</p>` : ''}
         `;
+        openQuizStage(quiz, question);
+        elements.quizOptions.classList.remove('is-answered');
         elements.quizOptions.innerHTML = question.choices.map((choice) => optionMarkup(choice, question.type)).join('');
         elements.quizFeedback.textContent = '';
         elements.quizFeedback.className = 'feedback hidden';
         setHidden(elements.nextQuiz, true);
         requestAnimationFrame(() => focusElement(elements.quizQuestion.querySelector('h2')));
+    }
+
+    // 문제 위의 밤하늘. 답하기 전에는 별만 보이고(모양 문제는 선까지), 맞히면 그림이 켜진다.
+    function openQuizStage(quiz, question) {
+        const canvas = elements.quizQuestion.querySelector('canvas');
+        const known = question.type === 'reverseStar';
+        const stage = createStage(canvas, question.target, {
+            magnitude: () => 5,
+            wire: known || question.type === 'shape' ? 1 : 0,
+            shown: known ? 1 : 0
+        });
+        quiz.stage = stage;
+        loadFigure(question.target.abbr).then((figure) => {
+            if (quiz.stage !== stage) return;
+            stage.setFigure(figure);
+            if (quiz.answered) lightQuizStage(quiz);
+        }).catch(() => {
+            // 그림이 없으면 별자리선만 보여 준다.
+        });
+    }
+
+    function lightQuizStage(quiz) {
+        if (!quiz.stage) return;
+        if (!quiz.stage.figure) quiz.stage.play({ wire: 1 }, 500);
+        else if (quiz.correct) quiz.stage.play({ wire: 1, shown: 1, progress: 1 }, 2200);
+        else quiz.stage.play({ wire: 1, shown: 1 }, 700);
     }
 
     function answerQuiz(selectedAbbr) {
@@ -2680,6 +3225,8 @@
         const question = quiz.questions[quiz.index];
         quiz.answered = true;
         const correct = selectedAbbr === question.target.abbr;
+        quiz.correct = correct;
+        lightQuizStage(quiz);
         const targetKey = keyFor(question.target);
         if (correct) {
             quiz.score += 1;
@@ -2690,6 +3237,7 @@
         writeSet(STORAGE_KEYS.mistakes, state.mistakes);
         updateProgress();
 
+        elements.quizOptions.classList.add('is-answered');
         elements.quizOptions.querySelectorAll('.option-button').forEach((button) => {
             button.disabled = true;
             const isAnswer = button.dataset.abbr === question.target.abbr;
@@ -2704,6 +3252,8 @@
         elements.quizFeedback.className = `feedback ${correct ? 'correct' : 'incorrect'}`;
         elements.nextQuiz.textContent = quiz.index === quiz.questions.length - 1 ? '결과 보기' : '다음 문제';
         setHidden(elements.nextQuiz, false);
+        // 작은 화면에서 '다음 문제'가 아래 메뉴에 가리면 그만큼만 밀어 올린다
+        elements.nextQuiz.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
 
     function advanceQuiz() {
@@ -2720,6 +3270,7 @@
     function finishQuiz() {
         const quiz = state.quiz;
         if (!quiz) return;
+        closeQuizStage();
         quiz.finished = true;
         elements.quizProgress.style.width = '100%';
         setHidden(elements.quizQuestion, true);
@@ -2935,7 +3486,12 @@
     }
 
     function hammerProject(raDegrees, decDegrees) {
-        const lambda = -normalizeRightAscension(raDegrees) * Math.PI / 180;
+        return hammerPlace(-normalizeRightAscension(raDegrees), decDegrees);
+    }
+
+    // 경도를 -180~180 으로 접지 않고 그대로 옮긴다(지도 가장자리를 넘는 그림을 이어 그릴 때)
+    function hammerPlace(longitude, decDegrees) {
+        const lambda = longitude * Math.PI / 180;
         const phi = Math.max(-90, Math.min(90, Number(decDegrees) || 0)) * Math.PI / 180;
         const denominator = Math.sqrt(Math.max(0.000001, 1 + Math.cos(phi) * Math.cos(lambda / 2)));
         const x = (2 * Math.SQRT2 * Math.cos(phi) * Math.sin(lambda / 2)) / denominator;
@@ -3015,6 +3571,68 @@
         return wholeSkyStaticCache;
     }
 
+    // 그림 좌표를 전체 지도 좌표로 옮기는 변환. 별자리 가운데 둘레의 점들로 맞춘 근사(아핀)이다.
+    // turn 은 지도 가장자리(적경 180도)를 넘는 별자리를 반대쪽에도 그릴 때 쓰는 ±360도.
+    function wholeSkyMatrix(constellation, turn) {
+        const unit = skyGeometry(constellation, 1000, 1000);
+        const lines = SKY_LINES[constellation.abbr] || [];
+        const [centerRa, centerDec] = sphericalCenterFor(lines);
+        const ra0 = normalizeRightAscension(centerRa);
+        const spread = 16 / Math.max(0.25, Math.cos(centerDec * Math.PI / 180));
+        const rows = [];
+        for (let i = -2; i <= 2; i += 1) {
+            for (let j = -2; j <= 2; j += 1) {
+                const ra = ra0 + i * spread / 2;
+                const dec = centerDec + j * 4;
+                if (Math.abs(dec) > 88) continue;
+                const projected = unit.project(ra, dec);
+                if (projected) rows.push([unit.toScreen(projected), hammerPlace(-(ra + turn), dec)]);
+            }
+        }
+        const mean = (pick) => rows.reduce((sum, row) => sum + pick(row), 0) / rows.length;
+        const mx = mean((row) => row[0][0]);
+        const my = mean((row) => row[0][1]);
+        const xx = mean((row) => (row[0][0] - mx) ** 2);
+        const yy = mean((row) => (row[0][1] - my) ** 2);
+        const xy = mean((row) => (row[0][0] - mx) * (row[0][1] - my));
+        const size = xx * yy - xy * xy;
+        const solve = (axis) => {
+            const middle = mean((row) => row[1][axis]);
+            const xt = mean((row) => (row[0][0] - mx) * (row[1][axis] - middle));
+            const yt = mean((row) => (row[0][1] - my) * (row[1][axis] - middle));
+            const p = (xt * yy - yt * xy) / size;
+            const q = (yt * xx - xt * xy) / size;
+            return [p, q, middle - p * mx - q * my];
+        };
+        const [a, c, e] = solve(0);
+        const [b, d, f] = solve(1);
+        return [a, b, c, d, e, f];
+    }
+
+    function wholeSkyPicture(constellation) {
+        const box = figureBox(constellation.abbr);
+        if (!box) return '';
+        const points = (SKY_LINES[constellation.abbr] || []).flat().map((point) => normalizeRightAscension(point[0]));
+        const crosses = Math.max(...points) - Math.min(...points) > 180;
+        const center = normalizeRightAscension(sphericalCenterFor(SKY_LINES[constellation.abbr])[0]);
+        const turns = crosses ? [0, center > 0 ? -360 : 360] : [0];
+        const room = 24;
+        const source = `./assets/cards/${constellation.abbr}-m.webp?v=${FIGURES.v}`;
+        return turns.map((turn) => `<image class="whole-map-picture" href="${escapeHTML(source)}"
+            x="${box[0] - room}" y="${box[1] - room}" width="${box[2] - box[0] + room * 2}" height="${box[3] - box[1] + room * 2}"
+            preserveAspectRatio="none" transform="matrix(${wholeSkyMatrix(constellation, turn).map((value) => value.toFixed(5)).join(' ')})"/>`).join('');
+    }
+
+    // 이름을 적을 자리: 그림 가운데의 바로 아래. 가장자리에서는 그림이 기울므로 아래쪽 테두리를 따라 찾는다.
+    function wholeSkyLabelSpot(constellation) {
+        const [x0, y0, x1, y1] = figureBox(constellation.abbr);
+        const [a, b, c, d, e, f] = wholeSkyMatrix(constellation, 0);
+        const x = (x0 + x1) / 2;
+        const y = (y0 + y1) / 2;
+        const under = Math.max(x0, Math.min(x1, x + (Math.abs(a) > 1e-6 ? c * (y - y1) / a : 0)));
+        return [a * x + c * y + e, Math.min(WHOLE_SKY_HEIGHT - 20, b * under + d * y1 + f + 9)];
+    }
+
     function wholeSkyConstellationMarkup(constellation) {
         const lines = SKY_LINES[constellation.abbr] || [];
         const registered = state.learned.has(keyFor(constellation));
@@ -3035,11 +3653,13 @@
             }
         });
         const center = hammerProject(...sphericalCenterFor(lines));
+        const picture = registered && Boolean(figureBox(constellation.abbr));
         const stars = registered
             ? Array.from(starPoints.values()).map((point) => (
-                `<circle class="whole-map-vertex" cx="${point[0].toFixed(2)}" cy="${point[1].toFixed(2)}" r="2.3"/>`
+                `<circle class="whole-map-vertex" cx="${point[0].toFixed(2)}" cy="${point[1].toFixed(2)}" r="${picture ? 1.25 : 2.3}"/>`
             )).join('')
             : '';
+        const label = picture ? wholeSkyLabelSpot(constellation) : [center[0], center[1] - 9];
         const names = parseName(constellation);
         const interactive = registered
             ? `data-map-abbr="${escapeHTML(constellation.abbr)}" data-map-x="${center[0].toFixed(2)}"
@@ -3047,14 +3667,14 @@
                 aria-label="${escapeHTML(names.korean)} 상세 보기"`
             : 'aria-hidden="true"';
         return `
-            <g class="whole-map-constellation ${registered ? 'is-registered' : 'is-locked'}" ${interactive}>
+            <g class="whole-map-constellation ${registered ? 'is-registered' : 'is-locked'}${picture ? ' has-picture' : ''}" ${interactive}>
                 <title>${escapeHTML(names.korean)} · ${registered ? '등록' : '미등록'}</title>
                 <g class="whole-map-lines">${segments.join('')}</g>
                 ${stars}
                 ${registered ? `
                     <circle class="whole-map-hit" cx="${center[0].toFixed(2)}" cy="${center[1].toFixed(2)}" r="${WHOLE_SKY_HIT_RADIUS}"/>
-                    <circle class="whole-map-anchor" cx="${center[0].toFixed(2)}" cy="${center[1].toFixed(2)}" r="4"/>
-                    <text x="${center[0].toFixed(2)}" y="${(center[1] - 9).toFixed(2)}">${escapeHTML(constellation.abbr)}</text>
+                    ${picture ? '' : `<circle class="whole-map-anchor" cx="${center[0].toFixed(2)}" cy="${center[1].toFixed(2)}" r="4"/>`}
+                    <text x="${label[0].toFixed(2)}" y="${label[1].toFixed(2)}">${escapeHTML(picture ? names.korean.replace(/자리$/, '') : constellation.abbr)}</text>
                 ` : ''}
             </g>
         `;
@@ -3099,8 +3719,12 @@
                         <feGaussianBlur stdDeviation="3.2" result="blur"/>
                         <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
                     </filter>
+                    <clipPath id="whole-map-edge"><ellipse cx="${WHOLE_SKY_WIDTH / 2}" cy="${WHOLE_SKY_HEIGHT / 2}"
+                        rx="${WHOLE_SKY_WIDTH / 2 - 18}" ry="${WHOLE_SKY_HEIGHT / 2 - 18}"/></clipPath>
                 </defs>
                 ${wholeSkyStaticMarkup()}
+                <g class="whole-map-pictures" clip-path="url(#whole-map-edge)">${atlas
+                    .filter((constellation) => state.learned.has(keyFor(constellation))).map(wholeSkyPicture).join('')}</g>
                 <g class="whole-map-atlas">${atlas.map(wholeSkyConstellationMarkup).join('')}</g>
             </svg>
         `;
@@ -3404,7 +4028,9 @@
         window.addEventListener('resize', () => {
             window.clearTimeout(state.resizeTimer);
             state.resizeTimer = window.setTimeout(() => {
-                if (state.sky && state.sky.mode !== '3d') drawSky(state.sky.canvas, state.sky.constellation);
+                if (state.sky && state.sky.mode !== '3d') state.sky.stage.resize();
+                if (featuredStage && state.currentRoute === 'explore') featuredStage.resize();
+                if (state.quiz && state.quiz.stage) state.quiz.stage.resize();
                 if (state.currentRoute.startsWith('collection/')) restoreWholeSkyMapScroll();
             }, 120);
         });
@@ -3419,7 +4045,7 @@
                         slider.setAttribute('aria-valuetext', magnitudeLabel());
                     }
                     if (label) label.textContent = magnitudeLabel();
-                    if (state.sky.mode !== '3d') drawSky(state.sky.canvas, state.sky.constellation);
+                    if (state.sky.mode !== '3d') state.sky.stage.refresh();
                 }
                 return;
             }
@@ -3428,6 +4054,11 @@
             state.mistakes = readSet(STORAGE_KEYS.mistakes, validStorageKeys);
             updateProgress();
             if (state.current) updateDetailActions(state.current);
+            if (state.sky && state.sky.panel) {
+                const lit = state.learned.has(keyFor(state.sky.constellation));
+                renderFigurePanel(false);
+                if (state.sky.stage.figure) state.sky.stage.play({ progress: lit ? 1 : 0 }, 600);
+            }
             if (state.currentRoute === 'explore') renderAtlas();
             if (state.currentRoute.startsWith('collection/')) renderCollection(state.collection);
         });

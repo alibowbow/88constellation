@@ -676,28 +676,20 @@
   .featured-sky {
     position: relative;
     display: grid;
-    min-height: 158px;
+    min-height: 262px;
+    padding: 0;
     overflow: hidden;
     border: 1px solid var(--line-strong);
     border-radius: 22px;
     color: var(--ink);
-    background: radial-gradient(90% 80% at 50% 30%, rgba(104, 217, 232, 0.1), transparent 70%), #061420;
+    background: #050e1b;
     box-shadow: var(--edge-light);
     text-align: left;
   }
 
-  .featured-sky::after {
-    position: absolute;
-    inset: 8px;
-    border: 1px solid rgba(255, 249, 238, 0.16);
-    border-radius: 15px;
-    pointer-events: none;
-    content: "";
-  }
-
   .featured-map {
     position: absolute;
-    inset: 8px 0 76px;
+    inset: 0 0 62px;
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
@@ -706,6 +698,13 @@
 
   .featured-map .mini-sky {
     width: min(90%, 260px);
+    height: 80%;
+  }
+
+  .featured-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
     height: 100%;
   }
 
@@ -716,9 +715,9 @@
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 1px 8px;
-    padding: 14px 16px;
+    padding: 12px 16px;
     border-top: 1px solid var(--line);
-    background: rgba(7, 23, 36, 0.88);
+    background: #071724;
   }
 
   .featured-caption small {
@@ -966,7 +965,7 @@
     min-width: 0;
     min-height: 238px;
     flex-direction: column;
-    padding: 8px 10px 12px;
+    padding: 0 0 12px;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
@@ -979,17 +978,6 @@
       border-color 160ms ease,
       background-color 160ms ease,
       box-shadow 160ms ease;
-  }
-
-  .constellation-list-item::after {
-    position: absolute;
-    right: -25px;
-    bottom: -30px;
-    width: 70px;
-    height: 70px;
-    border: 1px solid rgba(104, 217, 232, 0.12);
-    border-radius: 50%;
-    content: "";
   }
 
   .constellation-list-item.is-learned {
@@ -1021,33 +1009,36 @@
     /* 행을 컨테이너 높이로 고정 — 미니 성도가 내용 크기로 늘어나 이름을 덮지 않게 */
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     width: 100%;
-    height: 116px;
+    aspect-ratio: 6 / 5;
+    margin-bottom: 11px;
+    overflow: hidden;
     place-items: center;
     flex: 0 0 auto;
     color: var(--cyan);
-  }
-
-  .card-map::before {
-    position: absolute;
-    inset: 13px 0 7px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 50%;
-    content: "";
+    background: #06121f;
   }
 
   .card-map .mini-sky {
-    position: relative;
-    z-index: 1;
+    width: 100%;
+    height: 78%;
+  }
+
+  /* 미리 그려 둔 대표 그림. 별과 별자리선까지 들어 있어 뒤의 SVG 를 덮는다 */
+  .card-picture {
+    position: absolute;
+    inset: 0;
+    display: block;
     width: 100%;
     height: 100%;
+    object-fit: cover;
   }
 
   .card-top {
     position: absolute;
     z-index: 2;
-    top: 2px;
-    right: 0;
-    left: 0;
+    top: 8px;
+    right: 11px;
+    left: 11px;
     display: flex;
     justify-content: space-between;
   }
@@ -1070,6 +1061,7 @@
     position: relative;
     z-index: 1;
     display: block;
+    padding: 0 12px;
     overflow: hidden;
     color: var(--ink);
     font-size: clamp(0.94rem, 4vw, 1.12rem);
@@ -1085,6 +1077,7 @@
     z-index: 1;
     display: block;
     margin-top: 3px;
+    padding: 0 12px;
     overflow: hidden;
     color: var(--ink-muted);
     font-family: var(--font-display);
@@ -1104,6 +1097,11 @@
     gap: 5px;
     margin-top: auto;
     padding-top: 10px;
+  }
+
+  .card-tags {
+    padding-right: 12px;
+    padding-left: 12px;
   }
 
   .tag {
@@ -1359,11 +1357,29 @@
   }
 
   .detail-position {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
     color: var(--ink-muted);
     font-family: var(--font-display);
     font-size: 0.7rem;
     font-weight: 700;
     letter-spacing: 0.08em;
+  }
+
+  .detail-position strong {
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 1.02rem;
+    font-weight: 780;
+    letter-spacing: -0.03em;
+  }
+
+  /* 두 단 배치에서는 큰 이름이 바로 옆에 보이므로 번호만 남긴다 */
+  @media (min-width: 720px) {
+    .detail-position strong {
+      display: none;
+    }
   }
 
   .detail-stage {
@@ -1443,6 +1459,261 @@
     min-height: 44px;
     accent-color: var(--cyan);
     cursor: pointer;
+  }
+
+  /* ── 대표 그림 ── */
+  .figure-toggle {
+    position: relative;
+    min-height: 38px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--ink-muted);
+    background: rgba(255, 249, 238, 0.04);
+    font-size: 0.76rem;
+    font-weight: 760;
+    transition: color 180ms ease, background-color 180ms ease, border-color 180ms ease;
+  }
+
+  .figure-toggle::before {
+    position: absolute;
+    inset: -4px;
+    content: "";
+  }
+
+  .figure-toggle[aria-pressed="true"] {
+    border-color: var(--gold-edge);
+    color: var(--gold);
+    background: var(--gold-tint);
+  }
+
+  .figure-panel {
+    padding: 14px;
+    border-top: 1px solid var(--line);
+    background: rgba(8, 24, 38, 0.72);
+  }
+
+  .sky-block[data-sky-mode="3d"] .figure-panel {
+    display: none;
+  }
+
+  .figure-cta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+  }
+
+  .figure-cta p {
+    display: grid;
+    flex: 1 1 190px;
+    gap: 3px;
+    margin: 0;
+  }
+
+  .figure-cta strong {
+    color: var(--ink);
+    font-size: 0.9rem;
+    letter-spacing: -0.03em;
+  }
+
+  .figure-cta span {
+    color: var(--ink-soft);
+    font-size: 0.76rem;
+    line-height: 1.5;
+    word-break: keep-all;
+  }
+
+  .figure-light {
+    flex: 0 0 auto;
+  }
+
+  @media (max-width: 519px) {
+    .figure-light {
+      flex: 1 0 100%;
+    }
+  }
+
+  .figure-title {
+    margin: 0 0 9px;
+    color: var(--cyan);
+    font-size: 0.74rem;
+    font-weight: 760;
+  }
+
+  .figure-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* 휴대폰에서는 한 줄로 두고 옆으로 민다. 이름과 설명이 화면 아래로 밀려나지 않게 */
+  @media (max-width: 719px) {
+    .figure-notes {
+      flex-wrap: nowrap;
+      margin: 0 -14px;
+      padding: 0 14px;
+      overflow-x: auto;
+      overscroll-behavior-inline: contain;
+      scrollbar-width: none;
+    }
+
+    .figure-notes::-webkit-scrollbar {
+      display: none;
+    }
+
+    .figure-notes li {
+      flex: 0 0 auto;
+    }
+
+    .figure-note {
+      white-space: nowrap;
+    }
+  }
+
+  .figure-note {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    min-height: 40px;
+    padding: 9px 13px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--ink-soft);
+    background: rgba(255, 249, 238, 0.04);
+    font-size: 0.78rem;
+    line-height: 1.4;
+    text-align: left;
+    transition: border-color 180ms ease, background-color 180ms ease;
+  }
+
+  .figure-note strong {
+    color: var(--gold);
+    font-weight: 760;
+    white-space: nowrap;
+  }
+
+  .figure-note.is-on {
+    border-color: var(--gold-edge);
+    background: var(--gold-tint);
+  }
+
+  @media (hover: hover) {
+    .figure-note:hover {
+      border-color: rgba(104, 217, 232, 0.45);
+    }
+  }
+
+  /* 거꾸로 서거나 누운 그림: 왜 그런지 알려 주고 바로 세워 볼 수 있게 한다 */
+  .figure-turn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 13px;
+    padding: 0 0 13px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .figure-turn p {
+    margin: 0;
+    color: var(--ink-muted);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    word-break: keep-all;
+  }
+
+  .figure-spin {
+    flex: 0 0 auto;
+    min-height: 42px;
+    padding: 0 15px;
+    border: 1px solid rgba(104, 217, 232, 0.36);
+    border-radius: 999px;
+    color: var(--cyan);
+    background: rgba(104, 217, 232, 0.08);
+    font-size: 0.78rem;
+    font-weight: 760;
+    white-space: nowrap;
+  }
+
+  .figure-spin:disabled {
+    opacity: 0.45;
+  }
+
+  /* 등록한 순간에는 그림이 켜지는 동안 자리 설명이 하나씩 나타난다 */
+  .figure-panel.is-fresh .figure-title,
+  .figure-panel.is-fresh .figure-notes li {
+    animation: figure-note-in 520ms ease both;
+    animation-delay: calc(1700ms + var(--order, 0) * 130ms);
+  }
+
+  @keyframes figure-note-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+
+  .star-tag {
+    position: absolute;
+    z-index: 2;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+
+  .star-tag::before {
+    position: absolute;
+    top: -15px;
+    left: -15px;
+    width: 30px;
+    height: 30px;
+    border: 1.5px solid var(--gold);
+    border-radius: 50%;
+    animation: star-tag-ring 1.5s ease-out infinite;
+    content: "";
+  }
+
+  .star-tag b {
+    position: absolute;
+    bottom: 22px;
+    left: 0;
+    width: max-content;
+    max-width: 180px;
+    padding: 5px 10px;
+    border: 1px solid var(--gold-edge);
+    border-radius: 9px;
+    color: var(--ink);
+    background: #0a1a2c;
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1.4;
+    transform: translateX(-50%);
+    word-break: keep-all;
+  }
+
+  .star-tag[data-side="left"] b {
+    transform: translateX(-88%);
+  }
+
+  .star-tag[data-side="right"] b {
+    transform: translateX(-12%);
+  }
+
+  @keyframes star-tag-ring {
+    from {
+      opacity: 1;
+      transform: scale(0.55);
+    }
+
+    to {
+      opacity: 0.25;
+      transform: scale(1.15);
+    }
   }
 
   /* ── 3D 깊이 보기 ── */
@@ -2190,20 +2461,36 @@
   }
 
   .question-card {
+    --side: 22px;
     display: grid;
     min-height: 230px;
     place-items: center;
-    align-content: center;
+    align-content: start;
     margin-top: 16px;
-    padding: 28px 22px;
+    padding: 0 var(--side) 24px;
+    overflow: hidden;
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     color: var(--ink);
-    background:
-      radial-gradient(90% 80% at 50% 0%, rgba(104, 217, 232, 0.12), transparent 65%),
-      var(--glass-raised);
+    background: var(--glass-raised);
     text-align: center;
     box-shadow: var(--shadow), var(--edge-light);
+  }
+
+  /* 문제 위의 밤하늘. 답을 맞히면 여기에 그림이 켜진다 */
+  .question-stage {
+    position: relative;
+    width: calc(100% + var(--side) * 2);
+    height: clamp(140px, 22svh, 300px);
+    margin: 0 calc(var(--side) * -1) 18px;
+    border-bottom: 1px solid var(--line);
+    background: #050e1b;
+  }
+
+  .question-stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
 
   .question-kicker {
@@ -2295,6 +2582,24 @@
     border-color: var(--coral);
     color: var(--night-950);
     background: var(--coral);
+  }
+
+  .option-button.correct small,
+  .option-button.incorrect small,
+  .time-attack-button.correct small,
+  .time-attack-button.incorrect small {
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  /* 답을 고르면 고른 답과 정답만 남긴다. 켜진 그림과 '다음 문제'가 한 화면에 들어온다 */
+  .options-grid.is-answered .option-button:not(.correct, .incorrect) {
+    display: none;
+  }
+
+  .options-grid.is-answered .option-button.correct:only-child,
+  .options-grid.is-answered:not(:has(.incorrect)) .option-button.correct {
+    grid-column: 1 / -1;
   }
 
   .feedback {
@@ -2854,6 +3159,34 @@
     filter: url("#whole-map-glow");
   }
 
+  /* 등록한 그림이 켜진 별자리: 선과 별은 그림을 받쳐 주는 정도로만 */
+  .whole-map-picture {
+    pointer-events: none;
+  }
+
+  .whole-map-constellation.has-picture .whole-map-lines {
+    stroke-width: 0.9;
+    filter: none;
+    opacity: 0.45;
+  }
+
+  .whole-map-constellation.has-picture .whole-map-vertex {
+    filter: none;
+  }
+
+  .whole-map-constellation.has-picture text {
+    font-family: var(--font-sans);
+    font-size: 8px;
+    font-weight: 600;
+    opacity: 0.85;
+  }
+
+  @media (max-width: 719px) {
+    .whole-map-constellation.has-picture text {
+      font-size: 11px;
+    }
+  }
+
   .whole-map-vertex,
   .whole-map-anchor {
     fill: var(--ink);
@@ -2951,7 +3284,7 @@
     }
 
     .welcome-card {
-      grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.8fr);
+      grid-template-columns: minmax(0, 1.15fr) minmax(250px, 0.95fr);
       align-items: stretch;
       padding: 30px;
     }
@@ -2961,7 +3294,7 @@
     }
 
     .featured-sky {
-      min-height: 240px;
+      min-height: 300px;
     }
 
     .constellation-list-grid {
@@ -2970,11 +3303,7 @@
 
     .constellation-list-item {
       min-height: 256px;
-      padding: 10px 13px 14px;
-    }
-
-    .card-map {
-      height: 132px;
+      padding-bottom: 14px;
     }
 
     .filter-dialog form {
@@ -3104,7 +3433,7 @@
     }
 
     .welcome-card {
-      grid-template-columns: minmax(0, 1.55fr) minmax(330px, 0.75fr);
+      grid-template-columns: minmax(0, 1.2fr) minmax(400px, 0.95fr);
       min-height: 400px;
       padding: 42px;
     }
@@ -3121,7 +3450,7 @@
     }
 
     .featured-sky {
-      min-height: 314px;
+      min-height: 420px;
     }
 
     .atlas-section {
@@ -3139,12 +3468,8 @@
 
     .constellation-list-item {
       min-height: 286px;
-      padding: 12px 16px 16px;
+      padding-bottom: 16px;
       border-radius: 20px;
-    }
-
-    .card-map {
-      height: 154px;
     }
 
     .card-name {
@@ -3273,15 +3598,15 @@
     }
 
     .featured-sky {
-      min-height: 150px; /* 성도가 숨쉴 공간 확보 */
+      min-height: 262px;
     }
 
     .featured-map {
-      inset: 8px 0 62px; /* 캡션(≈59px) 위에서 끝나게 — 성도가 캡션을 뚫지 않음 */
+      inset: 0 0 58px;
     }
 
     .featured-caption {
-      padding: 9px 12px;
+      padding: 9px 14px;
     }
 
     .atlas-section {
@@ -3319,11 +3644,7 @@
 
     .constellation-list-item {
       min-height: 184px;
-      padding: 6px 8px 10px;
-    }
-
-    .card-map {
-      height: 82px;
+      padding-bottom: 10px;
     }
 
     .bottom-nav {
@@ -3370,7 +3691,11 @@
     }
 
     .sky-controls {
-      grid-template-columns: auto minmax(100px, 1fr);
+      grid-template-columns: auto minmax(80px, 1fr);
+    }
+
+    .sky-controls.has-figure {
+      grid-template-columns: auto minmax(80px, 1fr) auto;
     }
 
     .challenge-card {
@@ -3419,9 +3744,14 @@
     }
 
     .question-card {
+      --side: 14px;
       min-height: 160px;
       margin-top: 10px;
-      padding: 16px 14px;
+      padding-bottom: 16px;
+    }
+
+    .question-stage {
+      margin-bottom: 13px;
     }
 
     .option-button,
