@@ -46,6 +46,14 @@ const mapSide = (abbr) => { const points = SKY_LINES[abbr].flat(); let wide = 0;
             const [x0, y0, x1, y1] = SkyFigure.prepare(f).bounds.map((v, i) => (i < 2 ? Math.floor(v) - 24 : Math.ceil(v) + 24)); const k = side / Math.max(x1 - x0, y1 - y0);
             const c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
             SkyFigure.draw(c.getContext('2d'), f, { width: c.width, height: c.height, map: { k, x: -x0 * k, y: -y0 * k }, progress: 1, detail: 1, dpr: 1.7 });
+            // 뒤에 놓인 이웃 그림이 비치지 않게, 그림이 있는 자리 밑에 어두운 하늘색을 깐다
+            const q = c.getContext('2d'); const data = q.getImageData(0, 0, c.width, c.height); const v = data.data; const base = [6, 20, 36];
+            for (let i = 0; i < v.length; i += 4) {
+                const a = v[i + 3] / 255; const under = 0.86 * Math.min(1, Math.max(0, a - 0.1) * 3.2); const all = a + under * (1 - a); if (!all) continue;
+                for (let j = 0; j < 3; j += 1) v[i + j] = (v[i + j] * a + base[j] * under * (1 - a)) / all;
+                v[i + 3] = all * 255;
+            }
+            q.putImageData(data, 0, 0);
             return c.toDataURL("image/webp", 0.72);
         }, { figure, side: mapSide(abbr) });
         { const bytes = Buffer.from(small.split(',')[1], 'base64'); total += bytes.length; fs.writeFileSync(path.join(out, `${abbr}-m.webp`), bytes); }

@@ -3579,6 +3579,15 @@
         return [a, b, c, d, e, f];
     }
 
+    // 큰 그림을 뒤에, 작은 그림을 앞에 놓아야 작은 별자리가 가려지지 않는다
+    function backToFront(items, disc) {
+        const area = new Map(items.map((constellation) => {
+            const extent = wholeSkyExtent(constellation, disc);
+            return [constellation, extent.w * extent.h];
+        }));
+        return [...items].sort((first, second) => area.get(second) - area.get(first));
+    }
+
     function wholeSkyPicture(constellation, disc) {
         const box = figureBox(constellation.abbr);
         if (!box) return '';
@@ -3625,7 +3634,11 @@
                     [extent.x, extent.y + extent.h + size * 0.7], [extent.x, extent.y - extent.h - size * 0.4],
                     [extent.x - extent.w * 0.5, extent.y + extent.h + size * 0.4], [extent.x + extent.w * 0.5, extent.y + extent.h + size * 0.4]
                 ];
-                const spot = spots.find(([x, y]) => x - half > 4 && x + half < WHOLE_SKY_SIZE - 4 && y - size > 2 && y < WHOLE_SKY_SIZE - 4 && !covers(x, y, extent)
+                // 휘어진 별자리(에리다누스 같은)의 이름이 엉뚱한 곳에 떨어지지 않게, 제 별에서 너무 먼 자리는 뺀다
+                const own = (SKY_LINES[constellation.abbr] || []).flat().map((point) => discPlace(disc, point[0], point[1]));
+                const reach = size * 1.6 + Math.min(extent.w, extent.h) * 0.6;
+                const spot = spots.find(([x, y]) => own.some((point) => Math.hypot(point[0] - x, point[1] - y) < reach)
+                    && x - half > 4 && x + half < WHOLE_SKY_SIZE - 4 && y - size > 2 && y < WHOLE_SKY_SIZE - 4 && !covers(x, y, extent)
                     && placed.every((other) => Math.abs(other.x - x) > other.half + half + 2 || Math.abs(other.y - y) > size * 1.12));
                 if (!spot) return '';
                 placed.push({ x: spot[0], y: spot[1], half });
@@ -3701,7 +3714,7 @@
                         viewBox="0 0 ${WHOLE_SKY_SIZE} ${WHOLE_SKY_SIZE}" role="group"
                         aria-label="${disc.name} 별자리 ${members.length}개 중 ${lit.length}개 등록">
                         ${wholeSkyStaticMarkup(disc)}
-                        <g class="whole-map-pictures">${lit.map((constellation) => wholeSkyPicture(constellation, disc)).join('')}</g>
+                        <g class="whole-map-pictures">${backToFront(lit, disc).map((constellation) => wholeSkyPicture(constellation, disc)).join('')}</g>
                         <g class="whole-map-atlas">${members.map((constellation) => wholeSkyConstellationMarkup(constellation, disc)).join('')}</g>
                         <g class="whole-map-names" aria-hidden="true"></g>
                     </svg>
